@@ -1029,7 +1029,7 @@ test("crafting profit from recorded recipes", function()
     recipes = {
       [2738] = { output = 15210, reagents = { { 2589, 4 }, { 2880, 1 } } },
       [2660] = { output = 2862, reagents = { { 2835, 1 } } },
-      [9999] = { output = 4446, learned = false, reagents = { { 2589, 1 } } },
+      [9999] = { output = 4446, learned = false, source = "|cffffd200Vendor:|r Weaponsmith", reagents = { { 2589, 1 } } },
     },
   }
   M.merchant = { { itemID = 2880, price = 100, stack = 1 } }
@@ -1071,6 +1071,75 @@ test("crafting profit from recorded recipes", function()
   M.click(M.findButton(frame, L.CRAFT_PROFITABLE_ONLY))
   M.advance(1)
   check(not M.findText(frame, "Rough Sharpening Stone"), "an unpriced recipe passed the profitable filter")
+  M.click(M.findButton(frame, L.CRAFT_PROFITABLE_ONLY))
+end)
+
+test("unlearned recipes: read behind the hidden filter, priced with their recipe item", function()
+  -- the recipe item is on the auction house
+  M.addItem(4448, { name = "Plans: Blackvenom Blade", quality = 2, classID = 9, sellPrice = 50 * S })
+  M.addAuction(4448, 1, 12 * G)
+  Scan:StartQuick()
+  M.advance(30)
+  local updates = M.tradeSkillUpdates or 0
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(10)
+  -- the filter went back off, and reading did not set off a loop of list updates
+  equal(M.showUnlearned, false, "the unlearned filter was left on")
+  check((M.tradeSkillUpdates or 0) - updates <= 2, "list updates after one open: " .. ((M.tradeSkillUpdates or 0) - updates))
+  equal(Craft:Counts("Blacksmithing"), 2, "learned recipes")
+  local _, unlearned = Craft:Counts("Blacksmithing")
+  equal(unlearned, 1, "unlearned recipes")
+  local list = Craft:List("Blacksmithing", nil, "unlearned")
+  equal(#list, 1, "unlearned list")
+  local r = list[1]
+  equal(r.output, 4446, "unlearned product")
+  check(r.learned == false, "flagged as not learned")
+  equal(r.recipePrice, 12 * G, "recipe item price")
+  check(r.profit and r.profit > 0, "profit of the unlearned recipe")
+  equal(r.payback, math.ceil(12 * G / r.profit), "crafts to pay off the recipe")
+  equal(r.source, "Vendor: Weaponsmith", "where it is learned, without colour codes")
+  -- the page shows them on their own tab
+  ns.Main:Show("craft")
+  M.advance(1)
+  M.click(M.findButton(frame, L.CRAFT_UNLEARNED:format(1)))
+  M.advance(1)
+  check(M.findText(frame, "Blackvenom Blade"), "unlearned recipe missing on its tab")
+  check(M.findText(frame, L.CRAFT_UNLEARNED_TAG), "not-learned tag missing")
+  M.hover(M.findButton(frame, "Blackvenom Blade"))
+  -- learning it moves it to the learned tab
+  M.profession.recipes[9999].learned = true
+  M.fireEvent("TRADE_SKILL_LIST_UPDATE")
+  M.advance(2)
+  local learned, left = Craft:Counts("Blacksmithing")
+  equal(learned, 3, "learned after learning")
+  equal(left, 0, "unlearned after learning")
+  M.profession.recipes[9999].learned = false
+  M.click(M.findButton(frame, L.CRAFT_LEARNED:format(3)))
+end)
+
+test("unlearned recipes stay out when the setting is off or the game hides them", function()
+  M.profession = {
+    name = "Tailoring",
+    recipes = {
+      [3914] = { output = 2589, reagents = { { 2589, 2 } } },
+      [3915] = { output = 4306, learned = false, reagents = { { 2589, 3 } } },
+    },
+  }
+  ns:Set("craftUnlearned", false)
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(3)
+  local learned, unlearned = Craft:Counts("Tailoring")
+  equal(learned, 1, "learned with the setting off")
+  equal(unlearned, 0, "unlearned with the setting off")
+  equal(M.showUnlearned, false, "the filter was touched with the setting off")
+  ns:Set("craftUnlearned", true)
+  -- a game that does not hand out unlearned recipes: nothing breaks
+  M.serverSendsUnlearned = false
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(3)
+  learned, unlearned = Craft:Counts("Tailoring")
+  equal(unlearned, 0, "unlearned when the game hides them")
+  M.serverSendsUnlearned = true
 end)
 
 ----------------------------------------------------------------------------

@@ -111,6 +111,7 @@ ns.defaults = {
   overpayRatio = 200, -- percent of the usual price that triggers the warning
   mailButton = true, -- "collect auction mail" button at the mailbox
   farmAuto = true, -- start the farming tracker on the first loot
+  craftUnlearned = true, -- also record recipes not learned yet (crafting page)
   tooltip = true,
   sound = true,
   historyDays = 21,

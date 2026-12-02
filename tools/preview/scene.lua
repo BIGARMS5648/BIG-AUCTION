@@ -45,6 +45,9 @@ local items = {
   { 3820, name("은빛 사향초", "Stranglekelp"), 1, 7, 15, true },
   { 2450, name("뱀뿌리", "Briarthorn"), 1, 7, 15, true },
   { 858, name("하급 치유 물약", "Lesser Healing Potion"), 1, 0, 25, true },
+  { 3383, name("지혜의 비약", "Elixir of Wisdom"), 1, 0, 30, true },
+  { 3389, name("방어의 비약", "Elixir of Defense"), 1, 0, 20, true },
+  { 3393, name("제조법: 지혜의 비약", "Recipe: Elixir of Wisdom"), 2, 9, 1 * S, false },
 }
 for _, item in ipairs(items) do
   M.addItem(item[1], { name = item[2], quality = item[3], classID = item[4], sellPrice = item[5], commodity = item[6], itemLevel = 28 })
@@ -69,6 +72,8 @@ local markets = {
   { 3827, 1 * G + 80 * S },
   { 2450, 21 * S },
   { 858, 48 * S },
+  { 3383, 1 * G + 20 * S },
+  { 3389, 75 * S },
 }
 for _, market in ipairs(markets) do
   local id, price = market[1], market[2]
@@ -79,6 +84,7 @@ M.addAuction(15210, 1, 6 * G + 50 * S)
 for i = 1, 5 do M.addAuction(15210, 1, 28 * G + i * 37 * S) end
 M.addAuction(9801, 1, 2 * G + 40 * S, { bonus = "12721" })
 for i = 1, 4 do M.addAuction(9801, 1, 17 * G + i * 21 * S, { bonus = "12721" }) end
+M.addAuction(3393, 1, 4 * G + 50 * S)
 M.addAuction(12974, 1, 55 * G)
 for i = 1, 4 do M.addAuction(12974, 1, 148 * G + i * G) end
 for i = 1, 5 do M.addAuction(6660, 1, 44 * G + i * 55 * S) end
@@ -351,6 +357,10 @@ M.profession = {
     [2337] = { output = 858, reagents = { { 118, 2 }, { 2450, 1 } } },
     [3447] = { output = 929, reagents = { { 3356, 1 }, { 2453, 1 }, { 3372, 1 } } },
     [3452] = { output = 3827, reagents = { { 3356, 1 }, { 3820, 1 }, { 3372, 1 } } },
+    [3171] = { output = 3383, learned = false, reagents = { { 765, 2 }, { 2450, 2 }, { 3371, 1 } },
+      source = name("제조법: 지혜의 비약 (경매장, 판매 상인)", "Recipe: Elixir of Wisdom (auction house, vendors)") },
+    [3177] = { output = 3389, learned = false, reagents = { { 2450, 2 }, { 765, 1 }, { 3371, 1 } },
+      source = name("전문가 연금술사 (5골드)", "Expert alchemy trainer (5 gold)") },
   },
 }
 M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 } }
@@ -362,6 +372,10 @@ M.advance(1)
 ns.Main:Show("craft")
 M.advance(2)
 save("craft")
+M.click(ns.Main.pages.craft.ui.which.chips[2])
+M.advance(1)
+save("craft-unlearned")
+M.click(ns.Main.pages.craft.ui.which.chips[1])
 
 -- farming: an hour in two zones
 M.maps = { [1429] = name("엘윈 숲", "Elwynn Forest"), [1436] = name("서부 몰락지대", "Westfall") }

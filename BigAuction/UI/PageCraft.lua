@@ -14,6 +14,7 @@ local ui = {}
 page.ui = ui
 local profession
 local profitableOnly = false
+local which = "learned" -- "learned" | "unlearned"
 
 local names = {}
 local function itemName(itemID)
@@ -53,16 +54,29 @@ local function refresh()
   if ui.tabs and profession then ui.tabs:Select(profession) end
 
   local rows, recorded = {}, nil
+  local learned, unlearned = 0, 0
   if profession then
     local all
-    all, recorded = Craft:List(profession)
+    all, recorded = Craft:List(profession, nil, which)
     for _, r in ipairs(all) do
       if not profitableOnly or (r.profit and r.profit > 0) then rows[#rows + 1] = r end
     end
+    learned, unlearned = Craft:Counts(profession)
   end
   ui.table:SetData(rows)
-  ui.table:SetEmptyText(#list == 0 and L.EMPTY_CRAFT or L.EMPTY_CRAFT_FILTER)
-  ui.recorded:SetText(recorded and L.CRAFT_RECORDED:format(Util.Ago(recorded)) or "")
+  if #list == 0 then
+    ui.table:SetEmptyText(L.EMPTY_CRAFT)
+  elseif which == "unlearned" and unlearned == 0 then
+    ui.table:SetEmptyText(ns.settings.craftUnlearned and L.EMPTY_CRAFT_UNLEARNED or L.EMPTY_CRAFT_UNLEARNED_OFF)
+  else
+    ui.table:SetEmptyText(L.EMPTY_CRAFT_FILTER)
+  end
+  ui.which.chips[1].label:SetText(L.CRAFT_LEARNED:format(learned))
+  ui.which.chips[2].label:SetText(L.CRAFT_UNLEARNED:format(unlearned))
+  ui.which:Select(which)
+  local hint = which == "unlearned" and L.CRAFT_HINT_UNLEARNED or L.CRAFT_HINT
+  if recorded then hint = hint .. "  ·  " .. L.CRAFT_RECORDED:format(Util.Ago(recorded)) end
+  ui.hint:SetText(hint)
   ui.profitable:SetSelected(profitableOnly)
 end
 page.refresh = refresh
@@ -90,6 +104,18 @@ local function showRecipe(row, r)
   if r.quantity ~= 1 then
     GameTooltip:AddDoubleLine(L.CRAFT_MAKES, ("%g"):format(r.quantity), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
   end
+  if not r.learned then
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(L.CRAFT_NOT_LEARNED, c.amber[1], c.amber[2], c.amber[3])
+    if r.recipePrice then
+      local label = r.recipeListed and L.CRAFT_RECIPE_PRICE or L.CRAFT_RECIPE_PRICE_SEEN
+      GameTooltip:AddDoubleLine(label, Util.Money(r.recipePrice, true), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+      if r.payback then
+        GameTooltip:AddDoubleLine(L.CRAFT_PAYBACK_LABEL, L.CRAFT_PAYBACK:format(r.payback), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+      end
+    end
+    if r.source then GameTooltip:AddLine(r.source, c.dim[1], c.dim[2], c.dim[3], true) end
+  end
   GameTooltip:Show()
 end
 
@@ -101,13 +127,19 @@ function page.build(container)
     refresh()
   end)
   ui.profitable:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
-  ui.recorded = W.Text(container, 11, "regular", c.mute, "RIGHT")
-  ui.recorded:SetPoint("RIGHT", ui.profitable, "LEFT", -12, 0)
+  ui.which = W.Segment(container, {
+    { "learned", L.CRAFT_LEARNED:format(999) },
+    { "unlearned", L.CRAFT_UNLEARNED:format(999) },
+  }, function(value)
+    which = value
+    refresh()
+  end)
+  ui.which:SetPoint("RIGHT", ui.profitable, "LEFT", -16, 0)
 
-  local hint = W.Text(container, 11, "regular", c.mute)
-  hint:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD - 4)
-  hint:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD - 4)
-  hint:SetText(L.CRAFT_HINT)
+  ui.hint = W.Text(container, 11, "regular", c.mute)
+  ui.hint:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD - 4)
+  ui.hint:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD - 4)
+  ui.hint:SetText(L.CRAFT_HINT)
 
   ui.table = W.Table(container, {
     {
@@ -120,11 +152,21 @@ function page.build(container)
         cell.icon:SetTexture(Util.ItemIcon(r.output))
         cell.name:SetText(r.quantity ~= 1 and ("%s x%g"):format(name, r.quantity) or name)
         cell.name:SetTextColor(Util.QualityColor(quality))
+        local sub
         if r.missing > 0 then
-          cell.sub:SetText(T.Colorize(L.CRAFT_MISSING:format(r.missing), c.amber))
+          sub = T.Colorize(L.CRAFT_MISSING:format(r.missing), c.amber)
         else
-          cell.sub:SetText(L.CRAFT_REAGENT_COUNT:format(#r.reagents))
+          sub = L.CRAFT_REAGENT_COUNT:format(#r.reagents)
         end
+        if not r.learned then
+          local extra = T.Colorize(L.CRAFT_UNLEARNED_TAG, c.amber)
+          if r.recipePrice then
+            extra = extra .. "  ·  " .. L.CRAFT_RECIPE_SHORT:format(Util.MoneyPlain(r.recipePrice))
+            if r.payback then extra = extra .. "  ·  " .. L.CRAFT_PAYBACK:format(r.payback) end
+          end
+          sub = extra .. "  ·  " .. sub
+        end
+        cell.sub:SetText(sub)
       end,
     },
     {

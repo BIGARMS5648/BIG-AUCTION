@@ -227,6 +227,7 @@ function page.build(container)
   section(right, L.SEC_EXTRA)
   switchRow(right, "mailButton", L.SET_MAIL, L.SET_MAIL_DESC)
   switchRow(right, "farmAuto", L.SET_FARM_AUTO, L.SET_FARM_AUTO_DESC)
+  switchRow(right, "craftUnlearned", L.SET_CRAFT_UNLEARNED, L.SET_CRAFT_UNLEARNED_DESC)
 
   -- display and data ---------------------------------------------------------------
   left, right = pane("look")

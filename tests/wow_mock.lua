@@ -1297,7 +1297,9 @@ end
 ----------------------------------------------------------------------------
 -- professions, merchants, loot
 
-M.profession = nil -- { name, recipes = { [recipeID] = { output, min, max, learned, reagents = { { itemID, quantity } } } } }
+M.profession = nil -- { name, recipes = { [recipeID] = { output, min, max, learned, source, reagents = { { itemID, quantity } } } } }
+M.showUnlearned = false
+M.serverSendsUnlearned = true -- whether the game lists unlearned recipes at all (to be seen in game)
 M.merchant = {} -- { { itemID, price, stack, available } }
 M.mapID = 1429
 M.maps = { [1429] = "Elwynn Forest", [1436] = "Westfall" }
@@ -1544,7 +1546,7 @@ function M.install()
     end)
   end
 
-  local undocumented = { C_TradeSkillUI = { GetFilteredRecipeIDs = true } }
+  local undocumented = { C_TradeSkillUI = { GetFilteredRecipeIDs = true, GetRecipeSourceText = true } }
   local function namespace(name, implemented)
     local extra = {}
     for fn in pairs(undocumented[name] or {}) do
@@ -1583,11 +1585,29 @@ function M.install()
       return M.profession and { professionID = 1, professionName = M.profession.name, skillLevel = 150, maxSkillLevel = 300 } or nil
     end,
     IsNPCCrafting = function() return false end,
+    -- the Forever profession window lists learned recipes only: it switches
+    -- the unlearned filter off whenever it rebuilds its list
+    GetShowUnlearned = function() return M.showUnlearned end,
+    SetShowUnlearned = function(flag)
+      assert(type(flag) == "boolean", "SetShowUnlearned: boolean expected")
+      M.showUnlearned = flag
+      later(0.05, function()
+        M.tradeSkillUpdates = (M.tradeSkillUpdates or 0) + 1
+        M.fireEvent("TRADE_SKILL_LIST_UPDATE")
+        M.showUnlearned = false -- Blizzard's list rebuild (Camelot/Blizzard_Professions.lua)
+      end)
+    end,
     GetFilteredRecipeIDs = function()
       local ids = {}
-      for id in pairs(M.profession and M.profession.recipes or {}) do ids[#ids + 1] = id end
+      for id, recipe in pairs(M.profession and M.profession.recipes or {}) do
+        if recipe.learned ~= false or (M.showUnlearned and M.serverSendsUnlearned) then ids[#ids + 1] = id end
+      end
       table.sort(ids)
       return ids
+    end,
+    GetRecipeSourceText = function(recipeID)
+      local recipe = M.profession and M.profession.recipes[recipeID]
+      return recipe and recipe.source or nil
     end,
     GetRecipeInfo = function(recipeID)
       local recipe = M.profession and M.profession.recipes[recipeID]

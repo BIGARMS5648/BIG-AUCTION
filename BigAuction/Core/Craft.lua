@@ -24,20 +24,27 @@ Craft.Character = character
 ----------------------------------------------------------------------------
 -- recording recipes
 
-function Craft.Encode(output, quantityMin, quantityMax, reagents)
+-- "out:min:max:r1*q1,r2*q2" plus "|u" for a recipe not learned yet
+function Craft.Encode(output, quantityMin, quantityMax, reagents, unlearned)
   local parts = {}
   for _, r in ipairs(reagents) do parts[#parts + 1] = r.itemID .. "*" .. r.quantity end
-  return ("%d:%d:%d:%s"):format(output, quantityMin, quantityMax, table.concat(parts, ","))
+  local text = ("%d:%d:%d:%s"):format(output, quantityMin, quantityMax, table.concat(parts, ","))
+  if unlearned then text = text .. "|u" end
+  return text
 end
 
 function Craft.Decode(text)
-  local output, qmin, qmax, rest = text:match("^(%d+):(%d+):(%d+):(.*)$")
+  local body, flags = text:match("^([^|]*)|?(.*)$")
+  local output, qmin, qmax, rest = body:match("^(%d+):(%d+):(%d+):(.*)$")
   if not output then return nil end
   local reagents = {}
   for itemID, quantity in rest:gmatch("(%d+)%*(%d+)") do
     reagents[#reagents + 1] = { itemID = tonumber(itemID), quantity = tonumber(quantity) }
   end
-  return { output = tonumber(output), min = tonumber(qmin), max = tonumber(qmax), reagents = reagents }
+  return {
+    output = tonumber(output), min = tonumber(qmin), max = tonumber(qmax), reagents = reagents,
+    learned = not (flags and flags:find("u", 1, true)),
+  }
 end
 
 local function recipeIDs()
@@ -47,6 +54,43 @@ local function recipeIDs()
   if ui.GetAllRecipeIDs then return ui.GetAllRecipeIDs() end
   if ui.GetFilteredRecipeIDs then return ui.GetFilteredRecipeIDs() end
   return {}
+end
+
+-- The Forever profession window hides recipes not learned yet: it switches
+-- the "show unlearned" filter off every time it builds its list. To read them
+-- the filter is switched on for the moment of reading and put back at once.
+-- The window then rebuilds its list (TRADE_SKILL_LIST_UPDATE): those updates
+-- are not ours to record again, or the two would chase each other forever.
+local function allRecipeIDs()
+  local ui = C_TradeSkillUI
+  local ids, seen = {}, {}
+  local function add(list)
+    for _, id in ipairs(list or {}) do
+      if not seen[id] then
+        seen[id] = true
+        ids[#ids + 1] = id
+      end
+    end
+  end
+  add(recipeIDs())
+  if ns.settings.craftUnlearned and ui.GetShowUnlearned and ui.SetShowUnlearned and not ui.GetShowUnlearned() then
+    Craft.toggling = true
+    ui.SetShowUnlearned(true)
+    local ok, more = pcall(recipeIDs)
+    ui.SetShowUnlearned(false)
+    C_Timer.After(1, function() Craft.toggling = false end)
+    if ok then add(more) end
+  end
+  return ids
+end
+
+local function sourceText(recipeID)
+  local ui = C_TradeSkillUI
+  if not ui.GetRecipeSourceText then return nil end
+  local ok, text = pcall(ui.GetRecipeSourceText, recipeID)
+  if not ok or type(text) ~= "string" or text == "" then return nil end
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|n", " "):gsub("\n", " ")
+  return text:sub(1, 160)
 end
 
 -- Read the open profession. Returns the profession name and recipes recorded.
@@ -60,10 +104,10 @@ function Craft:Record()
   local profession = info and info.professionName
   if not profession or profession == "" then return nil end
 
-  local recipes, count = {}, 0
-  for _, recipeID in ipairs(recipeIDs() or {}) do
+  local recipes, sources, count = {}, {}, 0
+  for _, recipeID in ipairs(allRecipeIDs()) do
     local recipe = ui.GetRecipeInfo(recipeID)
-    if recipe and recipe.learned then
+    if recipe then
       local ok, schematic = pcall(ui.GetRecipeSchematic, recipeID, false)
       local output = ok and schematic and schematic.outputItemID
       if not output then
@@ -81,7 +125,8 @@ function Craft:Record()
         if #reagents > 0 then
           local qmin = math.max(1, schematic.quantityMin or 1)
           local qmax = math.max(qmin, schematic.quantityMax or qmin)
-          recipes[recipeID] = Craft.Encode(output, qmin, qmax, reagents)
+          recipes[recipeID] = Craft.Encode(output, qmin, qmax, reagents, not recipe.learned)
+          if not recipe.learned then sources[recipeID] = sourceText(recipeID) end
           count = count + 1
         end
       end
@@ -95,14 +140,20 @@ function Craft:Record()
   -- the window lists what its filters let through: add to what was recorded
   -- before instead of replacing it
   local saved = mine[profession] or { recipes = {} }
-  for recipeID, text in pairs(recipes) do saved.recipes[recipeID] = text end
+  saved.sources = saved.sources or {}
+  for recipeID, text in pairs(recipes) do
+    saved.recipes[recipeID] = text
+    saved.sources[recipeID] = sources[recipeID]
+  end
   saved.t = Util.Now()
   mine[profession] = saved
   ns:Fire("CRAFT_UPDATED")
   return profession, count
 end
 
-local recordSoon = Util.Debouncer(0.5, function() Craft:Record() end)
+local recordSoon = Util.Debouncer(0.5, function()
+  if not Craft.toggling then Craft:Record() end
+end)
 ns:On("TRADE_SKILL_SHOW", recordSoon)
 ns:On("TRADE_SKILL_LIST_UPDATE", recordSoon)
 
@@ -183,22 +234,93 @@ function Craft:Professions(who)
   return names
 end
 
+----------------------------------------------------------------------------
+-- recipe items on the auction house ("Recipe: Healing Potion")
+
+local RECIPE_CLASS = (Enum.ItemClass and Enum.ItemClass.Recipe) or 9
+local recipeIndex, recipeIndexHouse, recipeIndexDirty
+
+-- product name taught by a recipe item: "Recipe: Healing Potion" -> "Healing Potion"
+function Craft.TaughtName(recipeItemName)
+  if type(recipeItemName) ~= "string" then return nil end
+  return recipeItemName:match("^[^:]+:%s*(.+)$") or recipeItemName:match("^.-%s%-%s(.+)$")
+end
+
+-- product name -> { key, price } of the recipe items seen at the house
+function Craft.RecipeItems()
+  local house = DB:Current()
+  if recipeIndex and recipeIndexHouse == house and not recipeIndexDirty then return recipeIndex end
+  recipeIndex, recipeIndexHouse, recipeIndexDirty = {}, house, false
+  if not house then return recipeIndex end
+  for key, rec in pairs(house.items) do
+    local itemID = Util.ItemIDOfKey(key)
+    local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
+    if classID == RECIPE_CLASS then
+      local name = Util.ItemInfo(itemID)
+      local taught = Craft.TaughtName(name)
+      local price = ((rec.q or 0) > 0 and rec.mn) or DB:Reference(rec)
+      if taught and price then
+        local known = recipeIndex[taught]
+        if not known or price < known.price then
+          recipeIndex[taught] = { key = key, itemID = itemID, price = price, listed = (rec.q or 0) > 0 }
+        end
+      elseif not name then
+        recipeIndexDirty = true -- a name is still loading: build again next time
+      end
+    end
+  end
+  return recipeIndex
+end
+
+ns:Listen("SCAN_DONE", function() recipeIndexDirty = true end)
+ns:Listen("DB_WIPED", function() recipeIndexDirty = true end)
+
 -- every recipe of a profession, worked out with the current prices
-function Craft:List(profession, who)
+-- which: "learned" (default) | "unlearned" | "all"
+function Craft:List(profession, who, which)
   local all = ns.db.craft
   local mine = type(all) == "table" and all[who or character()]
   local data = mine and mine[profession]
   local out = {}
   if not data then return out end
+  which = which or "learned"
   local cut = DB:Cut()
+  local recipeItems
   for recipeID, text in pairs(data.recipes) do
     local recipe = Craft.Decode(text)
-    if recipe then
+    if recipe and (which == "all" or (which == "learned") == recipe.learned) then
       local result = Craft.Evaluate(recipe, cut)
       result.recipeID = recipeID
       result.reagents = recipe.reagents
+      result.learned = recipe.learned
+      if not recipe.learned then
+        result.source = data.sources and data.sources[recipeID]
+        recipeItems = recipeItems or Craft.RecipeItems()
+        local name = Util.ItemInfo(recipe.output)
+        local item = name and recipeItems[name]
+        if item then
+          result.recipeItem, result.recipePrice, result.recipeListed = item.itemID, item.price, item.listed
+          if result.profit and result.profit > 0 then
+            result.payback = math.ceil(item.price / result.profit)
+          end
+        end
+      end
       out[#out + 1] = result
     end
   end
   return out, data.t
+end
+
+-- how many recipes were recorded, learned and not
+function Craft:Counts(profession, who)
+  local all = ns.db.craft
+  local mine = type(all) == "table" and all[who or character()]
+  local data = mine and mine[profession]
+  local learned, unlearned = 0, 0
+  if data then
+    for _, text in pairs(data.recipes) do
+      if text:find("|u", 1, true) then unlearned = unlearned + 1 else learned = learned + 1 end
+    end
+  end
+  return learned, unlearned
 end
