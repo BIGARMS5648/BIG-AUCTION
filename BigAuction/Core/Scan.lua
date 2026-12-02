@@ -115,7 +115,8 @@ local function readReplicate()
   end
 
   for index = 0, total - 1 do
-    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
+    local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
+    if itemID and name and ns.Craft.IsRecipeItem(itemID) then ns.Craft.NoteRecipeItem(itemID, name) end
     -- the owner is only filled in for our own auctions: not for sale to us
     if itemID and buyout and buyout > 0 and (owner == nil or owner == "") then
       count = (count and count > 0) and count or 1
@@ -329,6 +330,11 @@ local function processQuick(results, house, time)
       -- from the item link, which a browse row does not have)
       if (itemKey.itemSuffix or 0) == 0 and (itemKey.battlePetSpeciesID or 0) == 0 then
         itemKeys[itemID] = itemKey
+        -- recipe items: the auction house knows their names (crafting page)
+        if ns.Craft.IsRecipeItem(itemID) then
+          local info = C_AuctionHouse.GetItemKeyInfo(itemKey)
+          if info then ns.Craft.NoteRecipeItem(itemID, info.itemName) end
+        end
         local minPrice = row.minPrice
         if minPrice and minPrice > 0 then
           DB:Observe(house, itemID, {

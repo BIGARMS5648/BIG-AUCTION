@@ -13,6 +13,9 @@ local page = { id = "market", title = L.PAGE_MARKET, icon = "chart-line" }
 local ui = {}
 page.ui = ui
 local mode = "up"
+-- the movers walk the whole price history: worked out once per scan, not on
+-- every redraw (item names arrive in bursts)
+local moversCache
 
 local names = {}
 local function itemName(key, itemID, link)
@@ -83,12 +86,13 @@ local function refresh()
     end
     ui.watch:SetData(list)
   else
-    local up, down = Market:Movers()
-    ui.movers:SetData(mode == "up" and up or down)
+    if not moversCache then moversCache = { Market:Movers() } end
+    ui.movers:SetData(mode == "up" and moversCache[1] or moversCache[2])
   end
 end
 page.refresh = refresh
 local refreshSoon = Util.Debouncer(0.15, refresh)
+local refreshLater = Util.Debouncer(1, refresh)
 
 function page.build(container)
   ui.tabs = W.Segment(container, {
@@ -237,5 +241,10 @@ end
 ns.Main:RegisterPage(page)
 
 ns:Listen("WATCH_UPDATED", refreshSoon)
-ns:Listen("SCAN_DONE", refreshSoon)
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("SCAN_DONE", function()
+  moversCache = nil
+  refreshSoon()
+end)
+ns:Listen("AH_OPENED", function() moversCache = nil end)
+ns:Listen("DB_WIPED", function() moversCache = nil end)
+ns:Listen("ITEM_INFO", refreshLater)

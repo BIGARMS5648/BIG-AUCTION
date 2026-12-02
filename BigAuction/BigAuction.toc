@@ -2,7 +2,7 @@
 ## Title: BIG AUCTION
 ## Notes: Scans live auction house prices and finds gold arbitrage: flips and vendor deals. /ba
 ## Notes-koKR: 실시간 경매장 시세를 분석해 골드 차익(되팔기, 상점 판매) 기회를 찾아 줍니다. /ba
-## Version: 1.2.0
+## Version: 1.2.1
 ## IconTexture: Interface\AddOns\BigAuction\Media\Textures\logo.tga
 ## SavedVariables: BigAuctionDB
 ## AddonCompartmentFunc: BigAuction_OnAddonCompartmentClick

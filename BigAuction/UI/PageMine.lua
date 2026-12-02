@@ -67,6 +67,8 @@ page.refresh = function()
   end
 end
 local refreshSoon = Util.Debouncer(0.15, refresh)
+-- item data arrives in bursts: draw once it settles
+local refreshLater = Util.Debouncer(1, refresh)
 
 function page.build(container)
   ui.summary = W.Text(container, 12, "semibold", c.dim)
@@ -193,4 +195,4 @@ ns:Listen("MINE_UPDATED", function()
 end)
 ns:Listen("AH_OPENED", refreshSoon)
 ns:Listen("AH_CLOSED", refreshSoon)
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("ITEM_INFO", refreshLater)

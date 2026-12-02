@@ -1467,6 +1467,7 @@ function M.install()
     end,
     RequestLoadItemDataByID = function(itemID)
       assert(type(itemID) == "number", "RequestLoadItemDataByID: item ID expected")
+      M.loadRequests = (M.loadRequests or 0) + 1
       if pendingLoads[itemID] then return end
       pendingLoads[itemID] = true
       later(0.3, function()
@@ -1474,6 +1475,8 @@ function M.install()
         if M.items[itemID] then
           M.items[itemID].cached = true
           M.fireEvent("GET_ITEM_INFO_RECEIVED", itemID, true)
+          -- the game's item cache can drop an entry again right away
+          if M.evict and M.evict[itemID] then M.items[itemID].cached = false end
         end
       end)
     end,
@@ -1591,6 +1594,10 @@ function M.install()
     SetShowUnlearned = function(flag)
       assert(type(flag) == "boolean", "SetShowUnlearned: boolean expected")
       M.showUnlearned = flag
+      if flag then M.unlearnedToggles = (M.unlearnedToggles or 0) + 1 end
+      if M.lateListUpdates then
+        later(1.5, function() M.fireEvent("TRADE_SKILL_LIST_UPDATE") end)
+      end
       later(0.05, function()
         M.tradeSkillUpdates = (M.tradeSkillUpdates or 0) + 1
         M.fireEvent("TRADE_SKILL_LIST_UPDATE")

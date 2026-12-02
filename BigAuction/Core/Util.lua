@@ -202,10 +202,21 @@ local CLASS_ARMOR = (Enum and Enum.ItemClass and Enum.ItemClass.Armor) or 4
 local gearCache = {}
 
 -- weapons and armour: the only items that come with random suffixes
+local classCache = {}
+
+-- item class from the client's static item data (never loads anything)
+function Util.ItemClass(itemID)
+  local known = classCache[itemID]
+  if known ~= nil then return known or nil end
+  local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
+  classCache[itemID] = classID or false
+  return classID
+end
+
 function Util.IsGear(itemID)
   local known = gearCache[itemID]
   if known ~= nil then return known end
-  local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
+  local classID = Util.ItemClass(itemID)
   if classID == nil then return false end
   known = classID == CLASS_WEAPON or classID == CLASS_ARMOR
   gearCache[itemID] = known
@@ -217,15 +228,24 @@ function Util.ItemIcon(itemID)
 end
 
 local pendingInfo = {}
+local requestedAt = {}
+local REQUEST_AGAIN = 60 -- seconds before asking the client for the same item again
 
--- name, link, quality, vendor price; nil while the client is still loading it
+-- name, link, quality, vendor price; nil while the client is still loading it.
+-- The client's item cache can drop entries again; asking for them over and
+-- over would make every page that shows them redraw in a loop, so each item
+-- is asked for at most once a minute.
 function Util.ItemInfo(item)
   local name, link, quality, _, _, _, _, _, _, _, sellPrice = C_Item.GetItemInfo(item)
   if not name then
     local itemID = type(item) == "number" and item or Util.ParseLink(item)
     if itemID and not pendingInfo[itemID] then
-      pendingInfo[itemID] = true
-      if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+      local now = GetTime()
+      if not requestedAt[itemID] or now - requestedAt[itemID] > REQUEST_AGAIN then
+        requestedAt[itemID] = now
+        pendingInfo[itemID] = true
+        if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+      end
     end
     return nil
   end

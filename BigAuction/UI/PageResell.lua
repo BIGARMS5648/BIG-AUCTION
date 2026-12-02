@@ -79,6 +79,8 @@ page.refresh = function()
 end
 
 local refreshSoon = Util.Debouncer(0.15, refresh)
+-- item data arrives in bursts: draw once it settles
+local refreshLater = Util.Debouncer(1, refresh)
 
 local function actionCell(row)
   local button = W.Button(row, {
@@ -271,7 +273,7 @@ ns:Listen("LEDGER_UPDATED", function()
 end)
 ns:Listen("SELL_UPDATED", refreshSoon)
 ns:Listen("MERCHANT_STATE", refreshSoon)
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("ITEM_INFO", refreshLater)
 ns:Listen("AH_OPENED", refreshSoon)
 ns:Listen("AH_CLOSED", refreshSoon)
 ns:On("BAG_UPDATE_DELAYED", refreshSoon)

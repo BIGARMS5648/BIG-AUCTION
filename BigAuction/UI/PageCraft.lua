@@ -81,6 +81,8 @@ local function refresh()
 end
 page.refresh = refresh
 local refreshSoon = Util.Debouncer(0.2, refresh)
+-- item data arrives in bursts: draw once it settles
+local refreshLater = Util.Debouncer(1, refresh)
 
 local function showRecipe(row, r)
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
@@ -226,4 +228,4 @@ ns.Main:RegisterPage(page)
 
 ns:Listen("CRAFT_UPDATED", refreshSoon)
 ns:Listen("SCAN_DONE", refreshSoon)
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("ITEM_INFO", refreshLater)

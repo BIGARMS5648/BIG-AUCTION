@@ -59,9 +59,12 @@ end
 -- The Forever profession window hides recipes not learned yet: it switches
 -- the "show unlearned" filter off every time it builds its list. To read them
 -- the filter is switched on for the moment of reading and put back at once.
--- The window then rebuilds its list (TRADE_SKILL_LIST_UPDATE): those updates
--- are not ours to record again, or the two would chase each other forever.
-local function allRecipeIDs()
+-- That makes the window rebuild its list, and list updates keep arriving for
+-- a while: the filter is touched once per opened window, never again on the
+-- updates that follow, or reading and rebuilding would chase each other.
+local unlearnedReadFor -- profession whose unlearned recipes were read in this window
+
+local function allRecipeIDs(profession)
   local ui = C_TradeSkillUI
   local ids, seen = {}, {}
   local function add(list)
@@ -73,7 +76,9 @@ local function allRecipeIDs()
     end
   end
   add(recipeIDs())
-  if ns.settings.craftUnlearned and ui.GetShowUnlearned and ui.SetShowUnlearned and not ui.GetShowUnlearned() then
+  if ns.settings.craftUnlearned and unlearnedReadFor ~= profession and ui.GetShowUnlearned and ui.SetShowUnlearned
+    and not ui.GetShowUnlearned() then
+    unlearnedReadFor = profession
     Craft.toggling = true
     ui.SetShowUnlearned(true)
     local ok, more = pcall(recipeIDs)
@@ -105,7 +110,7 @@ function Craft:Record()
   if not profession or profession == "" then return nil end
 
   local recipes, sources, count = {}, {}, 0
-  for _, recipeID in ipairs(allRecipeIDs()) do
+  for _, recipeID in ipairs(allRecipeIDs(profession)) do
     local recipe = ui.GetRecipeInfo(recipeID)
     if recipe then
       local ok, schematic = pcall(ui.GetRecipeSchematic, recipeID, false)
@@ -141,20 +146,27 @@ function Craft:Record()
   -- before instead of replacing it
   local saved = mine[profession] or { recipes = {} }
   saved.sources = saved.sources or {}
+  local changed = mine[profession] == nil
   for recipeID, text in pairs(recipes) do
+    if saved.recipes[recipeID] ~= text or saved.sources[recipeID] ~= sources[recipeID] then changed = true end
     saved.recipes[recipeID] = text
     saved.sources[recipeID] = sources[recipeID]
   end
   saved.t = Util.Now()
   mine[profession] = saved
-  ns:Fire("CRAFT_UPDATED")
+  -- pages redraw only when there is something new to show
+  if changed then ns:Fire("CRAFT_UPDATED") end
   return profession, count
 end
 
-local recordSoon = Util.Debouncer(0.5, function()
+local recordSoon = Util.Debouncer(1, function()
   if not Craft.toggling then Craft:Record() end
 end)
-ns:On("TRADE_SKILL_SHOW", recordSoon)
+ns:On("TRADE_SKILL_SHOW", function()
+  unlearnedReadFor = nil
+  recordSoon()
+end)
+ns:On("TRADE_SKILL_CLOSE", function() unlearnedReadFor = nil end)
 ns:On("TRADE_SKILL_LIST_UPDATE", recordSoon)
 
 ----------------------------------------------------------------------------
@@ -246,26 +258,37 @@ function Craft.TaughtName(recipeItemName)
   return recipeItemName:match("^[^:]+:%s*(.+)$") or recipeItemName:match("^.-%s%-%s(.+)$")
 end
 
+-- Names of recipe items, as the auction house reported them during scans
+-- (BigAuctionDB.recipeNames[itemID]). Asking the client for every recipe
+-- item's name while drawing a page made it load them over and over.
+function Craft.NoteRecipeItem(itemID, name)
+  if type(name) ~= "string" or name == "" then return end
+  ns.db.recipeNames = type(ns.db.recipeNames) == "table" and ns.db.recipeNames or {}
+  if ns.db.recipeNames[itemID] ~= name then
+    ns.db.recipeNames[itemID] = name
+    recipeIndexDirty = true
+  end
+end
+
+function Craft.IsRecipeItem(itemID)
+  return Util.ItemClass(itemID) == RECIPE_CLASS
+end
+
 -- product name -> { key, price } of the recipe items seen at the house
 function Craft.RecipeItems()
   local house = DB:Current()
   if recipeIndex and recipeIndexHouse == house and not recipeIndexDirty then return recipeIndex end
   recipeIndex, recipeIndexHouse, recipeIndexDirty = {}, house, false
-  if not house then return recipeIndex end
-  for key, rec in pairs(house.items) do
-    local itemID = Util.ItemIDOfKey(key)
-    local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
-    if classID == RECIPE_CLASS then
-      local name = Util.ItemInfo(itemID)
-      local taught = Craft.TaughtName(name)
-      local price = ((rec.q or 0) > 0 and rec.mn) or DB:Reference(rec)
-      if taught and price then
-        local known = recipeIndex[taught]
-        if not known or price < known.price then
-          recipeIndex[taught] = { key = key, itemID = itemID, price = price, listed = (rec.q or 0) > 0 }
-        end
-      elseif not name then
-        recipeIndexDirty = true -- a name is still loading: build again next time
+  local names = ns.db.recipeNames
+  if not house or type(names) ~= "table" then return recipeIndex end
+  for itemID, name in pairs(names) do
+    local rec = house.items[itemID]
+    local taught = Craft.TaughtName(name)
+    local price = rec and (((rec.q or 0) > 0 and rec.mn) or DB:Reference(rec))
+    if taught and price then
+      local known = recipeIndex[taught]
+      if not known or price < known.price then
+        recipeIndex[taught] = { key = itemID, itemID = itemID, price = price, listed = (rec.q or 0) > 0 }
       end
     end
   end

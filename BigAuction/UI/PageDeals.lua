@@ -394,6 +394,8 @@ end
 page.refresh = refresh
 
 local refreshSoon = Util.Debouncer(0.1, refresh)
+-- item data arrives in bursts: draw once it settles
+local refreshLater = Util.Debouncer(1, refresh)
 
 local function selectDeal(deal)
   selected = deal
@@ -549,7 +551,7 @@ ns:Listen("BUY_STATE", function()
   if ui.detail and selected and ns.Main:IsShown("deals") then updateDetail() end
 end)
 
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("ITEM_INFO", refreshLater)
 ns:Listen("SCAN_DONE", refreshSoon)
 ns:Listen("AH_OPENED", refreshSoon)
 ns:Listen("AH_CLOSED", refreshSoon)

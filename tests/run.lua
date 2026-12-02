@@ -1117,6 +1117,63 @@ test("unlearned recipes: read behind the hidden filter, priced with their recipe
   M.click(M.findButton(frame, L.CRAFT_LEARNED:format(3)))
 end)
 
+test("no refresh loop: a forgetful item cache and late profession updates", function()
+  ns.Main:Show("craft")
+  M.click(ns.Main.pages.craft.ui.which.chips[2])
+  M.advance(2)
+  -- forty more recipe items on the auction house, none of them cached yet
+  for id = 90000, 90039 do
+    M.addItem(id, { name = "Plans: Thing " .. id, quality = 2, classID = 9, sellPrice = 100, cached = false })
+    M.addAuction(id, 1, 3 * G + id % 7)
+  end
+  -- every recipe-class item and product the page names keeps falling out of the cache
+  M.evict = {}
+  for id, item in pairs(M.items) do
+    if item.classID == 9 or id == 4446 then
+      M.evict[id] = true
+      item.cached = false
+    end
+  end
+  local builds = 0
+  local list = Craft.List
+  Craft.List = function(...)
+    builds = builds + 1
+    return list(...)
+  end
+  -- live watch: a quick scan finishes; the first look at new items asks the
+  -- client once for each (vendor prices); what must not happen is asking again
+  -- and again while the cache keeps dropping them
+  Scan:StartQuick()
+  M.advance(5)
+  local requests = M.loadRequests or 0
+  builds = 0
+  M.advance(30)
+  Craft.List = list
+  check(builds <= 4, "the crafting page rebuilt " .. builds .. " times in 30 seconds")
+  check((M.loadRequests or 0) - requests <= 6, "item loads requested: " .. ((M.loadRequests or 0) - requests))
+  -- the recipe items still count: their names came from the scan
+  check(Craft.RecipeItems()["Thing 90005"], "a recipe item named by the scan is missing")
+  M.evict = nil
+  for _, item in pairs(M.items) do item.cached = true end
+
+  -- the profession window: list updates keep coming after the filter is touched
+  M.lateListUpdates = true
+  local toggles = M.unlearnedToggles or 0
+  local records = 0
+  local record = Craft.Record
+  Craft.Record = function(...)
+    records = records + 1
+    return record(...)
+  end
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(30)
+  Craft.Record = record
+  M.lateListUpdates = false
+  equal((M.unlearnedToggles or 0) - toggles, 1, "times the unlearned filter was switched on for one open window")
+  check(records <= 3, "recipes read " .. records .. " times for one open window")
+  M.click(ns.Main.pages.craft.ui.which.chips[1])
+end)
+
 test("unlearned recipes stay out when the setting is off or the game hides them", function()
   M.profession = {
     name = "Tailoring",

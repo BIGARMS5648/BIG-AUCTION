@@ -42,6 +42,8 @@ end
 page.refresh = refresh
 
 local refreshSoon = Util.Debouncer(0.15, refresh)
+-- item data arrives in bursts: draw once it settles
+local refreshLater = Util.Debouncer(1, refresh)
 
 function page.build(container)
   local row, cards = W.StatRow(container, {
@@ -133,4 +135,4 @@ end
 ns.Main:RegisterPage(page)
 
 ns:Listen("LEDGER_UPDATED", refreshSoon)
-ns:Listen("ITEM_INFO", refreshSoon)
+ns:Listen("ITEM_INFO", refreshLater)
