@@ -1,0 +1,14 @@
+{
+  "name": "bigauction-build-assets",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Rasterizes the open-licensed source art (Lucide icons, generated shapes) into the TGA textures the WoW client loads.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "lucide-static": "^0.460.0",
+    "pngjs": "^7.0.0"
+  }
+}

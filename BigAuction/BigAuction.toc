@@ -1,0 +1,36 @@
+## Interface: 16001
+## Title: BIG AUCTION
+## Notes: Scans live auction house prices and finds gold arbitrage: flips and vendor deals. /ba
+## Notes-koKR: 실시간 경매장 시세를 분석해 골드 차익(되팔기, 상점 판매) 기회를 찾아 줍니다. /ba
+## Version: 1.0.0
+## IconTexture: Interface\AddOns\BigAuction\Media\Textures\logo.tga
+## SavedVariables: BigAuctionDB
+## AddonCompartmentFunc: BigAuction_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: BigAuction_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: BigAuction_OnAddonCompartmentLeave
+## X-Fonts: Pretendard (SIL Open Font License 1.1)
+## X-Icons: Lucide (ISC License)
+
+Locales.lua
+
+Core\Init.lua
+Core\Util.lua
+Core\Stats.lua
+Core\DB.lua
+Core\AH.lua
+Core\Deals.lua
+Core\Scan.lua
+Core\Buy.lua
+Core\Ledger.lua
+Core\Sell.lua
+Core\Tooltip.lua
+
+UI\Theme.lua
+UI\Widgets.lua
+UI\Table.lua
+UI\MainFrame.lua
+UI\PageDeals.lua
+UI\PageResell.lua
+UI\PageLedger.lua
+UI\PageSettings.lua
+UI\Launcher.lua
