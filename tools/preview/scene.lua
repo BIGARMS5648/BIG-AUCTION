@@ -36,6 +36,15 @@ local items = {
   { 9801, name("정찰병의 망토", "Scout's Cloak"), 2, 4, 9 * S, false },
   { 12974, name("검은가시 곤봉", "Blackthorn Mace"), 3, 2, 1 * G + 20 * S, false },
   { 6660, name("달빛 반지", "Moonlight Band"), 3, 4, 60 * S, false },
+  { 118, name("최하급 치유 물약", "Minor Healing Potion"), 1, 0, 5, true },
+  { 2447, name("평온초", "Peacebloom"), 1, 7, 4, true },
+  { 765, name("은엽수", "Silverleaf"), 1, 7, 4, true },
+  { 3371, name("빈 약병", "Empty Vial"), 1, 7, 1, false },
+  { 3372, name("납 약병", "Leaded Vial"), 1, 7, 10, false },
+  { 3827, name("마나 물약", "Mana Potion"), 1, 0, 1 * S, true },
+  { 3820, name("은빛 사향초", "Stranglekelp"), 1, 7, 15, true },
+  { 2450, name("뱀뿌리", "Briarthorn"), 1, 7, 15, true },
+  { 858, name("하급 치유 물약", "Lesser Healing Potion"), 1, 0, 25, true },
 }
 for _, item in ipairs(items) do
   M.addItem(item[1], { name = item[2], quality = item[3], classID = item[4], sellPrice = item[5], commodity = item[6], itemLevel = 28 })
@@ -54,6 +63,12 @@ local markets = {
   { 2318, 22 * S },
   { 10940, 64 * S, { 15, 30 * S } },
   { 929, 1 * G + 5 * S, { 10, 52 * S } },
+  { 118, 30 * S },
+  { 2447, 8 * S },
+  { 765, 6 * S },
+  { 3827, 1 * G + 80 * S },
+  { 2450, 21 * S },
+  { 858, 48 * S },
 }
 for _, market in ipairs(markets) do
   local id, price = market[1], market[2]
@@ -84,7 +99,9 @@ local function seed(key, price)
     ns.DB:Observe(house, key, { ts = now - day * DAY, mv = value, mn = math.floor(value * 0.96), q = 200, n = 12 })
   end
 end
-for _, market in ipairs(markets) do seed(market[1], market[2]) end
+-- a few items whose price moved this week
+local moved = { [3576] = 0.7, [3356] = 0.74, [2450] = 0.8, [929] = 1.55, [2318] = 1.32, [858] = 1.21 }
+for _, market in ipairs(markets) do seed(market[1], math.floor(market[2] * (moved[market[1]] or 1))) end
 seed(15210, 29 * G)
 seed("9801:12721", 17 * G + 50 * S)
 seed(12974, 150 * G)
@@ -290,6 +307,83 @@ save("ledger")
 ns.Main:Show("settings")
 M.advance(2)
 save("settings")
+
+-- market: what moved this week, and the watch list
+M.fireEvent("MERCHANT_CLOSED")
+ns.Main:Show("market")
+M.advance(2)
+save("market")
+ns.Watch:Add(3356, 3356, 80 * S, M.itemLink(3356))
+ns.Watch:Add(2838, 2838, 1 * G + 50 * S, M.itemLink(2838))
+ns.Watch:Add(12974, 12974, 120 * G, M.itemLink(12974))
+ns.Watch:Add(4306, 4306, 1 * G, M.itemLink(4306))
+M.advance(1)
+M.click(ns.Main.pages.market.ui.tabs.chips[3])
+M.advance(2)
+save("watch")
+
+-- my auctions: one undercut, one cheapest
+M.bags[0][5] = { itemID = 4306, count = 12 }
+M.fireEvent("BAG_UPDATE_DELAYED")
+ns.Main:Show("resell")
+M.advance(15)
+for _, label in ipairs({ name("양모 옷감", "Wool Cloth"), name("원숭이의 정찰병의 망토", "Scout's Cloak of the Monkey") }) do
+  local resellRow = M.findButton(frame, label)
+  local postButton
+  M.walk(resellRow, function(object)
+    if object.objectType == "Button" and object ~= resellRow and object.scripts.OnClick then postButton = object end
+  end)
+  M.click(postButton)
+  M.advance(3)
+end
+for _, owned in ipairs(M.owned) do
+  if owned.itemKey.itemID == 2592 and owned.status == 0 then M.addAuction(2592, 20, owned.buyoutAmount - 120) end
+end
+ns.Main:Show("mine")
+M.advance(15)
+save("mine")
+
+-- crafting: an alchemist's recipes
+M.profession = {
+  name = name("연금술", "Alchemy"),
+  recipes = {
+    [2330] = { output = 118, reagents = { { 2447, 1 }, { 765, 1 }, { 3371, 1 } } },
+    [2337] = { output = 858, reagents = { { 118, 2 }, { 2450, 1 } } },
+    [3447] = { output = 929, reagents = { { 3356, 1 }, { 2453, 1 }, { 3372, 1 } } },
+    [3452] = { output = 3827, reagents = { { 3356, 1 }, { 3820, 1 }, { 3372, 1 } } },
+  },
+}
+M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 } }
+M.merchantOpen = true
+M.fireEvent("MERCHANT_SHOW")
+M.fireEvent("MERCHANT_CLOSED")
+M.fireEvent("TRADE_SKILL_SHOW")
+M.advance(1)
+ns.Main:Show("craft")
+M.advance(2)
+save("craft")
+
+-- farming: an hour in two zones
+M.maps = { [1429] = name("엘윈 숲", "Elwynn Forest"), [1436] = name("서부 몰락지대", "Westfall") }
+ns.Farm:Reset()
+M.mapID = 1436
+local drops = { { 2589, 4 }, { 2592, 2 }, { 2318, 3 }, { 765, 2 }, { 2447, 3 } }
+for minute = 1, 40 do
+  local drop = drops[minute % #drops + 1]
+  M.loot(M.itemLink(drop[1]), drop[2])
+  if minute % 3 == 0 then M.lootMoney(37 * S + minute * 11) end
+  M.advance(60)
+end
+M.mapID = 1429
+for minute = 1, 22 do
+  local drop = drops[minute % 3 + 1]
+  M.loot(M.itemLink(drop[1]), 1)
+  if minute % 4 == 0 then M.lootMoney(12 * S) end
+  M.advance(60)
+end
+ns.Main:Show("farm")
+M.advance(2)
+save("farm")
 
 ns.Main:Show("deals")
 M.advance(2)

@@ -106,7 +106,7 @@ function page.build(container)
 
   local hint = W.Text(container, 11, "regular", c.mute)
   hint:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD - 4)
-  hint:SetPoint("RIGHT", container, "RIGHT", -PAD, 0)
+  hint:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD - 4)
   hint:SetText(L.CRAFT_HINT)
 
   ui.table = W.Table(container, {

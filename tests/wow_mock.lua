@@ -559,6 +559,40 @@ function M.fireEvent(event, ...)
   for _, frame in ipairs(list) do runScript(frame, "OnEvent", event, ...) end
 end
 
+-- Anchors that pull one axis two ways (a centre point together with an edge
+-- point, e.g. BOTTOMLEFT + RIGHT) lay out differently in the game than they
+-- look: collect them so a test can fail on them.
+M.anchorProblems = {}
+local function checkAnchors(object)
+  local points = object.points
+  if not points or #points < 2 then return end
+  local h, v = {}, {}
+  for _, p in ipairs(points) do
+    h[H[p.point]] = true
+    v[V[p.point]] = true
+  end
+  local bad = (h.c and (h.l or h.r)) or (v.c and (v.t or v.b))
+  if bad then
+    local names = {}
+    for _, p in ipairs(points) do names[#names + 1] = p.point end
+    local id = tostring(object.name or object.objectType) .. " " .. table.concat(names, "+")
+    if object.text then id = id .. " '" .. M.plainText(object.text):sub(1, 30) .. "'" end
+    M.anchorProblems[id] = true
+  end
+end
+
+function M.checkAllAnchors()
+  for i = 1, #frames do
+    local frame = frames[i]
+    checkAnchors(frame)
+    for _, region in ipairs(frame.regions or {}) do checkAnchors(region) end
+  end
+  local list = {}
+  for id in pairs(M.anchorProblems) do list[#list + 1] = id end
+  table.sort(list)
+  return list
+end
+
 -- fire OnSizeChanged for frames whose resolved size changed
 function M.layout()
   for _ = 1, 6 do

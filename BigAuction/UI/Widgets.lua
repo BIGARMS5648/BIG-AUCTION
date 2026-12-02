@@ -508,7 +508,7 @@ function W.Stat(parent, icon, label)
   card.label:SetText(label)
   card.value = W.Text(card, 17, "bold", c.text)
   card.value:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 14, 11)
-  card.value:SetPoint("RIGHT", card, "RIGHT", -10, 0)
+  card.value:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 11)
   function card:Set(text, color)
     self.value:SetText(text)
     color = color or c.text

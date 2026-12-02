@@ -66,10 +66,10 @@ local function create()
 
   toast.title = W.Text(toast, 12, "bold", c.gold)
   toast.title:SetPoint("TOPLEFT", toast.item, "TOPRIGHT", 11, -1)
-  toast.title:SetPoint("RIGHT", toast, "RIGHT", -30, 0)
+  toast.title:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -30, -14)
   toast.text = W.Text(toast, 11, "regular", c.text)
   toast.text:SetPoint("BOTTOMLEFT", toast.item, "BOTTOMRIGHT", 11, 1)
-  toast.text:SetPoint("RIGHT", toast, "RIGHT", -14, 0)
+  toast.text:SetPoint("BOTTOMRIGHT", toast, "BOTTOMRIGHT", -14, 14)
 
   toast.close = W.Icon(toast, "x", 12, c.mute, "OVERLAY")
   toast.close:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -10, -10)

@@ -99,7 +99,7 @@ function page.build(container)
   ui.stop:SetPoint("LEFT", ui.toggle, "RIGHT", 8, 0)
   ui.state = W.Text(container, 12, "semibold", c.dim)
   ui.state:SetPoint("LEFT", ui.stop, "RIGHT", 14, 0)
-  ui.state:SetPoint("RIGHT", container, "RIGHT", -PAD - ZONES_WIDTH, 0)
+  ui.state:SetWidth(ns.Main.CONTENT_WIDTH - PAD * 2 - ZONES_WIDTH - 14 - 120 - 8 - 120 - 14 - 14)
 
   ui.items = W.Table(container, {
     {
@@ -157,7 +157,7 @@ function page.build(container)
 
   local zonesPanel = W.Panel(container, 6, c.panel, c.line)
   zonesPanel:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -14)
-  zonesPanel:SetPoint("BOTTOM", container, "BOTTOM", 0, PAD)
+  zonesPanel:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD)
   zonesPanel:SetWidth(ZONES_WIDTH)
   local zonesTitle = W.Text(zonesPanel, 12, "bold", c.text)
   zonesTitle:SetPoint("TOPLEFT", zonesPanel, "TOPLEFT", 14, -14)
@@ -175,7 +175,7 @@ function page.build(container)
       text = function(z) return z.zone end,
     },
     {
-      key = "active", title = L.COL_TIME, width = 58, align = "RIGHT",
+      key = "active", title = L.COL_HOURS, width = 58, align = "RIGHT",
       sort = function(z) return z.active end,
       text = function(z) return L.HOURS_DECIMAL:format(z.active / 3600), c.dim[1], c.dim[2], c.dim[3] end,
     },

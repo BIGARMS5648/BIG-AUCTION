@@ -69,7 +69,7 @@ local function statRow(parent, label, anchor, gap)
   local row = CreateFrame("Frame", nil, parent)
   row:SetHeight(20)
   row:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(gap or 0))
-  row:SetPoint("RIGHT", parent, "RIGHT", -16, 0)
+  row:SetWidth(DETAIL_WIDTH - 32)
   row.label = W.Text(row, 11, "regular", c.dim)
   row.label:SetPoint("LEFT")
   row.label:SetText(label)
@@ -107,10 +107,10 @@ local function buildDetail(parent)
   body.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   body.name = W.Text(body, 13, "bold", c.text)
   body.name:SetPoint("TOPLEFT", body.icon, "TOPRIGHT", 10, -2)
-  body.name:SetPoint("RIGHT", body, "RIGHT", -46, 0)
+  body.name:SetWidth(DETAIL_WIDTH - 110)
   body.sub = W.Text(body, 11, "regular", c.dim)
   body.sub:SetPoint("TOPLEFT", body.name, "BOTTOMLEFT", 0, -5)
-  body.sub:SetPoint("RIGHT", body, "RIGHT", -46, 0)
+  body.sub:SetWidth(DETAIL_WIDTH - 110)
 
   -- add to the watch list (or take it off)
   body.watch = W.Button(body, {
@@ -146,7 +146,7 @@ local function buildDetail(parent)
   local rule = W.Fill(body, c.line, "BORDER")
   rule:SetHeight(1)
   rule:SetPoint("TOPLEFT", body.speed, "BOTTOMLEFT", 0, -8)
-  rule:SetPoint("RIGHT", body, "RIGHT", -16, 0)
+  rule:SetWidth(DETAIL_WIDTH - 32)
 
   body.profitLabel = W.Text(body, 11, "regular", c.dim)
   body.profitLabel:SetPoint("TOPLEFT", rule, "BOTTOMLEFT", 0, -12)
@@ -166,7 +166,7 @@ local function buildDetail(parent)
   body.chartLabel:SetPoint("TOPLEFT", body.profit, "BOTTOMLEFT", 0, -16)
   body.chart = W.Sparkline(body)
   body.chart:SetPoint("TOPLEFT", body.chartLabel, "BOTTOMLEFT", 0, -6)
-  body.chart:SetPoint("RIGHT", body, "RIGHT", -16, 0)
+  body.chart:SetWidth(DETAIL_WIDTH - 32)
   body.chart:SetHeight(34)
 
   -- actions, from the bottom up
@@ -211,7 +211,7 @@ local function buildDetail(parent)
 
   body.message = W.Text(body, 11, "regular", c.dim)
   body.message:SetPoint("BOTTOMLEFT", body.buy, "TOPLEFT", 0, 8)
-  body.message:SetPoint("RIGHT", body, "RIGHT", -16, 0)
+  body.message:SetWidth(DETAIL_WIDTH - 32)
   body.message:SetWordWrap(true)
   body.message:SetJustifyV("BOTTOM")
   return panel
@@ -429,7 +429,7 @@ function page.build(container)
   -- detail ---------------------------------------------------------------------
   local detail = buildDetail(container)
   detail:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -14)
-  detail:SetPoint("BOTTOM", container, "BOTTOM", 0, PAD)
+  detail:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD)
 
   -- filters --------------------------------------------------------------------
   local filters = W.Segment(container, {
@@ -526,8 +526,7 @@ function page.build(container)
     end,
   })
   list:SetPoint("TOPLEFT", filters, "BOTTOMLEFT", 0, -10)
-  list:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD)
-  list:SetPoint("RIGHT", detail, "LEFT", -14, 0)
+  list:SetPoint("BOTTOMRIGHT", detail, "BOTTOMLEFT", -14, 0)
   ui.table = list
 end
 

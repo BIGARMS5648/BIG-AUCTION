@@ -404,10 +404,10 @@ function W.ItemCell(row, twoLines)
   cell.name = W.Text(cell, 12, "semibold")
   if twoLines then
     cell.name:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 9, 0)
-    cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+    cell.name:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -4, -1)
     cell.sub = W.Text(cell, 10, "regular", c.mute)
     cell.sub:SetPoint("BOTTOMLEFT", cell.icon, "BOTTOMRIGHT", 9, 1)
-    cell.sub:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+    cell.sub:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", -4, 2)
   else
     cell.name:SetPoint("LEFT", cell.icon, "RIGHT", 8, 0)
     cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)

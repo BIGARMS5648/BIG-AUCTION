@@ -32,14 +32,15 @@ local function row(column, title, description)
   local frame = CreateFrame("Frame", nil, column)
   frame:SetHeight(ROW)
   frame:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -column.y)
-  frame:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+  frame:SetPoint("TOPRIGHT", column, "TOPRIGHT", 0, -column.y)
+  frame.columnWidth = column.w
   W.Line(frame, "BOTTOM")
   local label = W.Text(frame, 12, "semibold", c.text)
   label:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -8)
   label:SetText(title)
   local hint = W.Text(frame, 10, "regular", c.mute)
   hint:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -4)
-  hint:SetPoint("RIGHT", frame, "RIGHT", -150, 0)
+  hint:SetWidth(column.w - 150)
   hint:SetText(description or "")
   frame.label, frame.hint = label, hint
   -- the description is cut to one line: the full text is in the tooltip
@@ -54,7 +55,7 @@ local function attach(frame, control)
   control:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
   frame.hint:ClearAllPoints()
   frame.hint:SetPoint("TOPLEFT", frame.label, "BOTTOMLEFT", 0, -4)
-  frame.hint:SetPoint("RIGHT", frame, "RIGHT", -(control:GetWidth() + 14), 0)
+  frame.hint:SetWidth(frame.columnWidth - (control:GetWidth() + 14))
 end
 
 local function switchRow(column, key, title, description)
@@ -165,12 +166,12 @@ function page.build(container)
     left:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -TOP)
     left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PAD, PAD)
     left:SetWidth(each)
-    left.y = 0
+    left.y, left.w = 0, each
     local right = CreateFrame("Frame", nil, frame)
     right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -TOP)
     right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD, PAD)
     right:SetWidth(each)
-    right.y = 0
+    right.y, right.w = 0, each
     panes[id] = frame
     return left, right
   end

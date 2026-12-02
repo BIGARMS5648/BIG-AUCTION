@@ -92,7 +92,12 @@ function Craft:Record()
   ns.db.craft = type(ns.db.craft) == "table" and ns.db.craft or {}
   local mine = ns.db.craft[character()] or {}
   ns.db.craft[character()] = mine
-  mine[profession] = { t = Util.Now(), recipes = recipes }
+  -- the window lists what its filters let through: add to what was recorded
+  -- before instead of replacing it
+  local saved = mine[profession] or { recipes = {} }
+  for recipeID, text in pairs(recipes) do saved.recipes[recipeID] = text end
+  saved.t = Util.Now()
+  mine[profession] = saved
   ns:Fire("CRAFT_UPDATED")
   return profession, count
 end

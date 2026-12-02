@@ -89,7 +89,7 @@ function page.build(container)
 
   local hint = W.Text(container, 11, "regular", c.mute)
   hint:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD - 4)
-  hint:SetPoint("RIGHT", container, "RIGHT", -PAD, 0)
+  hint:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD - 4)
   hint:SetText(L.MINE_HINT)
 
   ui.table = W.Table(container, {
@@ -103,7 +103,11 @@ function page.build(container)
         cell.icon:SetTexture(Util.ItemIcon(a.itemID))
         cell.name:SetText(name)
         cell.name:SetTextColor(Util.QualityColor(quality))
-        cell.sub:SetText(L.MINE_LEFT:format(Util.Comma(a.quantity), timeText(a.timeLeft)))
+        if a.sold then
+          cell.sub:SetText(L.MINE_SOLD_SUB:format(Util.Comma(a.quantity)))
+        else
+          cell.sub:SetText(L.MINE_LEFT:format(Util.Comma(a.quantity), timeText(a.timeLeft)))
+        end
       end,
     },
     {

@@ -102,8 +102,7 @@ function page.build(container)
   ui.tabs:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
 
   ui.hint = W.Text(container, 11, "regular", c.mute, "RIGHT")
-  ui.hint:SetPoint("RIGHT", container, "RIGHT", -PAD, 0)
-  ui.hint:SetPoint("TOP", ui.tabs, "TOP", 0, -6)
+  ui.hint:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD - 6)
   ui.hint:SetWidth(440)
 
   -- risers and fallers --------------------------------------------------------

@@ -1041,6 +1041,14 @@ test("crafting profit from recorded recipes", function()
   M.advance(1)
   local list = Craft:List("Blacksmithing")
   equal(#list, 2, "learned recipes recorded")
+  -- a filtered window shows fewer recipes: what was recorded stays
+  local hidden = M.profession.recipes[2660]
+  M.profession.recipes[2660] = nil
+  M.fireEvent("TRADE_SKILL_LIST_UPDATE")
+  M.advance(1)
+  equal(#Craft:List("Blacksmithing"), 2, "recipes after a filtered window")
+  M.profession.recipes[2660] = hidden
+  list = Craft:List("Blacksmithing")
   local blade, whetstone
   for _, r in ipairs(list) do
     if r.output == 15210 then blade = r end
@@ -1318,6 +1326,11 @@ test("the TOC lists every Lua file and nothing else", function()
   check(toc:find("## Interface: 16001", 1, true), "Interface version")
   check(toc:find("## Title: BIG AUCTION", 1, true), "title")
   check(toc:find("## SavedVariables: BigAuctionDB", 1, true), "saved variables")
+end)
+
+test("no widget is anchored two ways on one axis", function()
+  local problems = M.checkAllAnchors()
+  equal(#problems, 0, "conflicting anchors: " .. table.concat(problems, "; "))
 end)
 
 test("no unexpected global is read", function()
