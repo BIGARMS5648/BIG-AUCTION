@@ -305,6 +305,19 @@ function Craft.RecipeItems()
   return recipeIndex
 end
 
+-- the cheapest of these recipe items at the house: { itemID, price, listed }
+function Craft.RecipeItemPrice(itemIDs)
+  local best
+  for _, itemID in ipairs(itemIDs or {}) do
+    local rec = DB:Get(itemID)
+    local price = rec and (((rec.q or 0) > 0 and rec.mn) or DB:Reference(rec))
+    if price and (not best or price < best.price) then
+      best = { key = itemID, itemID = itemID, price = price, listed = (rec.q or 0) > 0 }
+    end
+  end
+  return best
+end
+
 ns:Listen("SCAN_DONE", function() recipeIndexDirty = true end)
 ns:Listen("DB_WIPED", function() recipeIndexDirty = true end)
 
@@ -332,8 +345,12 @@ function Craft:List(profession, who, which)
         recipeItems = recipeItems or Craft.RecipeItems()
         local product = Util.ItemInfo(recipe.output)
         result.productName = product
-        local item = (result.name and recipeItems[result.name]) or (product and recipeItems[product])
         result.where = ns.Teach:Where({ result.name, product }, profession)
+        result.data = ns.Teach:Lookup(recipeID, recipe.output)
+        -- the recipe item at the auction house: by its ID when the built-in
+        -- data names it, else by name
+        local item = Craft.RecipeItemPrice(result.data and result.data.items)
+          or (result.name and recipeItems[result.name]) or (product and recipeItems[product])
         if item then
           result.recipeItem, result.recipePrice, result.recipeListed = item.itemID, item.price, item.listed
           if result.profit and result.profit > 0 then

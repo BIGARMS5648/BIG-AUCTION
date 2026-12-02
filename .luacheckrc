@@ -6,6 +6,8 @@ unused_args = false
 
 -- translated sentences are as long as they are
 files["BigAuction/Locales.lua"] = { max_line_length = false }
+-- generated data
+files["BigAuction/Data/Recipes.lua"] = { max_line_length = false }
 
 -- globals the addon defines
 globals = {
@@ -31,4 +33,5 @@ read_globals = {
   -- where recipes are taught: trainers and merchants
   "C_Trainer", "GetNumTrainerServices", "GetTrainerServiceInfo", "GetTrainerServiceCost", "GetTrainerServiceSkillReq",
   "GetTrainerServiceStepIndex", "GetTrainerServiceTypeFilter", "IsTradeskillTrainer", "GetZoneText", "GetSubZoneText",
+  "C_Reputation",
 }

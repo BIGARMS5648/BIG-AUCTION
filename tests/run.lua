@@ -1201,17 +1201,17 @@ end)
 
 test("where an unlearned recipe is taught: trainers and merchants visited", function()
   local Craft, Teach = ns.Craft, ns.Teach
-  M.addItem(6662, { name = "Elixir of Giant Growth", quality = 1, classID = 0, sellPrice = 20 })
-  M.addItem(3824, { name = "Shadow Oil", quality = 1, classID = 0, sellPrice = 20 })
-  M.addItem(3825, { name = "Mystery Tonic", quality = 1, classID = 0, sellPrice = 20 })
-  M.addItem(6068, { name = "Recipe: Shadow Oil", quality = 1, classID = 9, sellPrice = 400 })
-  -- no game source text on Forever
+  M.addItem(990662, { name = "Elixir of Giant Growth", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(990824, { name = "Shadow Oil", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(990825, { name = "Mystery Tonic", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(990068, { name = "Recipe: Shadow Oil", quality = 1, classID = 9, sellPrice = 400 })
+  -- no game source text on Forever, and recipes the built-in data does not know
   M.profession = {
     name = "Alchemy",
     recipes = {
-      [7001] = { name = "Elixir of Giant Growth", output = 6662, learned = false, reagents = { { 2589, 1 } } },
-      [7002] = { name = "Shadow Oil", output = 3824, learned = false, reagents = { { 2589, 2 } } },
-      [7003] = { name = "Mystery Tonic", output = 3825, learned = false, reagents = { { 2589, 3 } } },
+      [990001] = { name = "Elixir of Giant Growth", output = 990662, learned = false, reagents = { { 2589, 1 } } },
+      [990002] = { name = "Shadow Oil", output = 990824, learned = false, reagents = { { 2589, 2 } } },
+      [990003] = { name = "Mystery Tonic", output = 990825, learned = false, reagents = { { 2589, 3 } } },
     },
   }
   M.fireEvent("TRADE_SKILL_SHOW")
@@ -1296,7 +1296,7 @@ test("where an unlearned recipe is taught: trainers and merchants visited", func
 
   -- a merchant selling the recipe item
   M.npcName = "Ulthir"
-  M.merchant = { { itemID = 6068, price = 4000, stack = 1, available = 2 }, { itemID = 2880, price = 100, stack = 1 } }
+  M.merchant = { { itemID = 990068, price = 4000, stack = 1, available = 2 }, { itemID = 2880, price = 100, stack = 1 } }
   MerchantFrame:Show()
   M.fireEvent("MERCHANT_SHOW")
   M.fireEvent("MERCHANT_CLOSED")
@@ -1307,7 +1307,7 @@ test("where an unlearned recipe is taught: trainers and merchants visited", func
   check(ulthir, "the recipe merchant was not recorded")
   equal(ulthir.price, 4000, "recipe price at the merchant")
   check(ulthir.limited, "limited stock")
-  equal(ns.db.recipeNames[6068], "Recipe: Shadow Oil", "the recipe item name was noted")
+  equal(ns.db.recipeNames[990068], "Recipe: Shadow Oil", "the recipe item name was noted")
 
   list = Craft:List("Alchemy", nil, "unlearned")
   local growth, oil = byName(list, "Elixir of Giant Growth"), byName(list, "Shadow Oil")
@@ -1322,18 +1322,138 @@ test("where an unlearned recipe is taught: trainers and merchants visited", func
   M.advance(2)
   local text = hoverLines("Elixir of Giant Growth")
   check(text:find(L.CRAFT_WHERE, 1, true), "where-to-learn header missing")
-  check(text:find(L.CRAFT_TRAINER_NPC:format("Kylanna"), 1, true), "trainer missing from the tooltip")
+  check(text:find("Kylanna", 1, true), "trainer missing from the tooltip")
+  check(text:find(L.CRAFT_CONFIRMED, 1, true), "a visited trainer is not marked as seen")
+  check(not text:find(L.CRAFT_DATA_NOTE, 1, true), "the built-in note on a recipe it does not know")
   check(text:find("Elwynn Forest - Trade District (55.1, 43.2)", 1, true), "trainer place missing")
   check(text:find(L.CRAFT_NEEDS_SKILL:format("Alchemy", 90), 1, true), "required skill missing")
   check(not text:find("Gharash", 1, true), "the other faction's trainer is shown")
   text = hoverLines("Shadow Oil")
-  check(text:find(L.CRAFT_VENDOR_NPC:format("Ulthir"), 1, true), "merchant missing from the tooltip")
+  check(text:find(L.CRAFT_SRC_VENDOR, 1, true) and text:find("Ulthir", 1, true), "merchant missing from the tooltip")
   check(text:find(L.CRAFT_LIMITED, 1, true), "limited stock missing")
   text = hoverLines("Mystery Tonic")
   check(text:find(L.CRAFT_NOT_AT_TRAINER, 1, true), "not-at-trainers hint missing")
   check(M.findText(frame, L.CRAFT_AT_TRAINER), "trainer tag missing from the row")
   check(M.findText(frame, L.CRAFT_AT_VENDOR), "merchant tag missing from the row")
   M.click(tabs.which.chips[1])
+end)
+
+test("built-in data: who teaches a recipe, without visiting anyone", function()
+  local Craft, Teach = ns.Craft, ns.Teach
+  -- names come in the client's language
+  local korean = GetLocale() == "koKR"
+  local function name(en, ko) return korean and ko or en end
+  local mallory, bliztik = name("Alchemist Mallory", "연금술사 말로리"), name("Bliztik", "블리즈틱")
+  local ghoul, hearts = name("Slavering Ghoul", "걸신들린 구울"), name("Wild Hearts", "늑대의 심장")
+  Teach.Data().trainers, Teach.Data().vendors, Teach.Data().visited = {}, {}, {}
+  M.addItem(3383, { name = "Elixir of Wisdom", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(3824, { name = "Shadow Oil", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(4596, { name = "Discolored Healing Potion", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(9088, { name = "Gift of Arthas", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(2459, { name = "Swiftness Potion", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(6068, { name = "Recipe: Shadow Oil", quality = 1, classID = 9, sellPrice = 375 })
+  M.areas = { [12] = "Elwynn Forest", [1519] = "Stormwind City" }
+  M.profession = {
+    name = "Alchemy",
+    recipes = {
+      -- taught by trainers
+      [3171] = { name = "Elixir of Wisdom", output = 3383, learned = false, reagents = { { 2589, 1 } } },
+      -- sold by two merchants
+      [3449] = { name = "Shadow Oil", output = 3824, learned = false, reagents = { { 2589, 1 } } },
+      -- a quest reward
+      [4508] = { name = "Discolored Healing Potion", output = 4596, learned = false, reagents = { { 2589, 1 } } },
+      -- dropped by two mobs
+      [11466] = { name = "Gift of Arthas", output = 9088, learned = false, reagents = { { 2589, 1 } } },
+      -- a world drop, under a recipe ID Forever changed: found by its product
+      [990335] = { name = "Swiftness Potion", output = 2459, learned = false, reagents = { { 2589, 1 } } },
+    },
+  }
+  -- the recipe item is on the auction house: priced by its ID
+  M.addAuction(6068, 1, 7 * G)
+  Scan:StartQuick()
+  M.advance(30)
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(3)
+  local byRecipe = {}
+  for _, r in ipairs(Craft:List("Alchemy", nil, "unlearned")) do byRecipe[r.recipeID] = r end
+
+  local wisdom = byRecipe[3171].data
+  check(wisdom, "no built-in data for a trainer recipe")
+  equal(wisdom.rank, 90, "skill to learn it")
+  equal(wisdom.cost, 450, "training cost")
+  check(#wisdom.trainers >= 5, "Alliance trainers: " .. #wisdom.trainers)
+  -- where the player is comes first (Elwynn Forest), Horde trainers are left out
+  equal(wisdom.trainers[1].npc, mallory, "nearest trainer")
+  equal(wisdom.trainers[1].zone, "Elwynn Forest", "the trainer's zone, as the client names it")
+  equal(wisdom.trainers[1].x, 39.8, "trainer x")
+  for _, place in ipairs(wisdom.trainers) do
+    check(place.npc ~= name("Yelmak", "옐마크"), "a Horde trainer is offered to an Alliance player")
+  end
+  check(({ [1519] = true, [1537] = true, [1657] = true })[wisdom.trainers[2].area], "a capital next")
+
+  local oil = byRecipe[3449]
+  equal(#oil.data.vendors, 1, "merchants of the shadow oil recipe for the Alliance (a goblin, not the Horde one)")
+  equal(oil.data.vendors[1].npc, bliztik, "recipe merchant")
+  equal(oil.data.vendors[1].price, 1500, "recipe price at the merchant")
+  check(oil.data.vendors[1].limited, "limited stock")
+  equal(oil.recipeItem, 6068, "recipe item found by its ID")
+  equal(oil.recipePrice, 7 * G, "recipe item price at the house")
+
+  local quest = byRecipe[4508].data
+  equal(#quest.quests, 1, "quests rewarding it")
+  equal(quest.quests[1].title, hearts, "quest title")
+  local arthas = byRecipe[11466].data
+  equal(arthas.dropCount, 2, "mobs dropping it")
+  equal(arthas.drops[1].npc, ghoul, "most likely mob first")
+  local swift = byRecipe[990335].data
+  check(swift and swift.dropCount > 12, "a world drop found through its product")
+
+  -- the page tells, with no trainer or merchant visited
+  ns.Main:Show("craft")
+  M.advance(1)
+  local tabs = ns.Main.pages.craft.ui
+  M.click(M.findButton(frame, "Alchemy"))
+  M.click(tabs.which.chips[2])
+  M.advance(1)
+  local function hoverLines(name)
+    local button = M.findButton(frame, name)
+    check(button, "row missing: " .. name)
+    M.hover(button)
+    local texts = {}
+    for _, line in ipairs(GameTooltip.lines or {}) do texts[#texts + 1] = table.concat(line, " | ") end
+    return table.concat(texts, "\n")
+  end
+  local text = hoverLines("Elixir of Wisdom")
+  check(text:find(L.CRAFT_SRC_TRAINER, 1, true), "trainer heading missing")
+  check(text:find(L.CRAFT_NEEDS_SKILL:format("Alchemy", 90), 1, true), "required skill missing")
+  check(text:find(mallory, 1, true), "nearest trainer missing")
+  check(text:find("Elwynn Forest (39.8, 48.2)", 1, true), "trainer place missing")
+  check(text:find(L.CRAFT_MORE_PLACES:format(#wisdom.trainers - 3), 1, true), "count of more trainers missing")
+  check(text:find(L.CRAFT_DATA_NOTE, 1, true), "the note on built-in data is missing")
+  check(not text:find(L.CRAFT_WHERE_UNKNOWN, 1, true), "says unknown although the data knows")
+  text = hoverLines("Shadow Oil")
+  check(text:find(bliztik, 1, true) and text:find(L.CRAFT_LIMITED, 1, true), "recipe merchant missing")
+  text = hoverLines("Discolored Healing Potion")
+  check(text:find(L.CRAFT_SRC_QUEST, 1, true) and text:find(hearts, 1, true), "quest missing")
+  text = hoverLines("Gift of Arthas")
+  check(text:find(L.CRAFT_SRC_DROP, 1, true) and text:find(ghoul, 1, true), "drop missing")
+  text = hoverLines("Swiftness Potion")
+  check(text:find(L.CRAFT_SRC_WORLD_DROP:format(byRecipe[990335].data.dropCount), 1, true), "world drop missing")
+  check(M.findText(frame, L.CRAFT_AT_QUEST), "quest tag missing from the row")
+  check(M.findText(frame, L.CRAFT_AT_DROP), "drop tag missing from the row")
+
+  -- a visit confirms the built-in trainer and keeps one entry for them
+  M.npcName = mallory
+  M.trainer = { kind = "Tradeskills", skill = "Alchemy", services = { { name = "Elixir of Wisdom", cost = 450, rank = 90 } } }
+  M.fireEvent("TRAINER_SHOW")
+  M.advance(1)
+  M.trainer, M.npcName = nil, nil
+  text = hoverLines("Elixir of Wisdom")
+  local _, mentions = text:gsub(mallory, "")
+  equal(mentions, 1, "the visited trainer is listed once")
+  check(text:find(L.CRAFT_CONFIRMED, 1, true), "the visited trainer is not marked as seen")
+  M.click(tabs.which.chips[1])
+  M.areas = {}
 end)
 
 ----------------------------------------------------------------------------

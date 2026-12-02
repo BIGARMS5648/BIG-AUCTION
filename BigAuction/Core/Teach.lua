@@ -1,9 +1,13 @@
 -- BIG AUCTION - where a recipe is taught.
 --
--- The Forever client has no call that says where a recipe comes from, so the
--- addon remembers what it sees: the recipes a profession trainer lists and the
--- recipe items a merchant sells, with the NPC's name and where they stand.
--- Shared by every character of the account:
+-- The Forever client has no call that says where a recipe comes from. Two
+-- sources answer instead:
+--   - built-in data of the original world (Data/Recipes.lua): trainers,
+--     merchants selling the recipe item, quests and mobs that hand it out;
+--   - what the player sees for themselves: the recipes a profession trainer
+--     lists and the recipe items a merchant sells. Those confirm the built-in
+--     data and cover what Forever changed. Shared by every character of the
+--     account:
 --
 --   BigAuctionDB.teach.trainers[recipeName] = { [place] = { npc, zone, x, y, cost, skill, rank, faction, t } }
 --   BigAuctionDB.teach.vendors[taughtName]  = { [place] = { npc, zone, x, y, price, item, limited, extended, faction, t } }
@@ -240,3 +244,139 @@ function Teach.PlaceText(place)
   return text
 end
 
+----------------------------------------------------------------------------
+-- built-in data of the original world
+
+local CAPITALS = { [1519] = true, [1537] = true, [1657] = true, [1637] = true, [1638] = true, [1497] = true }
+local MANY_SPAWNS = 3 -- more spawn points than this: name the zone only
+
+local zoneNames = {}
+-- an area's name in the player's language: the client knows them all
+local function zoneName(area)
+  if not area or area == 0 then return nil end
+  local known = zoneNames[area]
+  if known ~= nil then return known or nil end
+  local name
+  if C_Map and C_Map.GetAreaInfo then
+    local ok, text = pcall(C_Map.GetAreaInfo, area)
+    if ok and type(text) == "string" and text ~= "" then name = text end
+  end
+  local row = ns.RecipeData and ns.RecipeData.zones[area]
+  name = name or (row and ((GetLocale() == "koKR" and row[2]) or row[1])) or nil
+  zoneNames[area] = name or false
+  return name
+end
+Teach.ZoneName = zoneName
+
+local function localName(row)
+  return (GetLocale() == "koKR" and row[2]) or row[1]
+end
+
+local function friendly(faction, mine)
+  if not mine or not faction or faction == "" then return true end
+  return faction:find(mine == "Horde" and "H" or "A", 1, true) ~= nil
+end
+
+local function npcPlace(id)
+  local row = ns.RecipeData.npcs[id]
+  if not row then return nil end
+  local place = { npc = localName(row), zone = zoneName(row[3]), area = row[3], faction = row[6], builtin = true }
+  if (row[7] or 1) <= MANY_SPAWNS then place.x, place.y = row[4], row[5] end
+  return place
+end
+
+local function contains(list, value)
+  for _, v in ipairs(list or {}) do
+    if v == value then return true end
+  end
+  return false
+end
+
+-- trainers worth walking to first: where the player is, then the capitals
+local function byDistance(zone)
+  return function(a, b)
+    local ah, bh = a.zone ~= nil and a.zone == zone, b.zone ~= nil and b.zone == zone
+    if ah ~= bh then return ah end
+    local ac, bc = CAPITALS[a.area] or false, CAPITALS[b.area] or false
+    if ac ~= bc then return ac end
+    if (a.zone or "") ~= (b.zone or "") then return (a.zone or "") < (b.zone or "") end
+    return a.npc < b.npc
+  end
+end
+
+local function currentZone()
+  if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
+  local mapID = C_Map.GetBestMapForUnit("player")
+  local info = mapID and C_Map.GetMapInfo(mapID)
+  return info and info.name or nil
+end
+
+-- What the built-in data knows about a recipe (by its ID, else by the item it
+-- makes). nil when it does not know the recipe: new in Forever, or learned
+-- with the profession. Returns {
+--   rank, cost (training), items = { recipe item IDs },
+--   trainers = { place }, vendors = { place + price, limited },
+--   quests = { { title, giver = place } }, drops = { place + chance },
+--   dropCount, objects = { place + chance }, rep = { faction, rank } }
+function Teach:Lookup(recipeID, output)
+  local D = ns.RecipeData
+  if not D then return nil end
+  local row = recipeID and D.recipes[recipeID]
+  if not row and output then
+    local other = D.products[output]
+    row = other and D.recipes[other]
+  end
+  if not row then return nil end
+  local mine = UnitFactionGroup and UnitFactionGroup("player")
+  local info = {
+    rank = row[2], cost = row[3], items = row[5] or {},
+    trainers = {}, vendors = {}, quests = {}, drops = {}, objects = {}, dropCount = 0,
+  }
+  for _, npc in ipairs(row[4] and D.groups[row[4]] or {}) do
+    local place = npcPlace(npc)
+    if place and friendly(place.faction, mine) then info.trainers[#info.trainers + 1] = place end
+  end
+  for _, itemID in ipairs(info.items) do
+    local item = D.items[itemID]
+    if item then
+      info.rank = info.rank or item[1]
+      for _, npc in ipairs(item[3]) do
+        local place = npcPlace(npc)
+        if place and friendly(place.faction, mine) then
+          place.price, place.limited, place.item = item[2], contains(item[4], npc) or nil, itemID
+          info.vendors[#info.vendors + 1] = place
+        end
+      end
+      local drops = item[5]
+      for i = 1, #drops, 2 do
+        local place = npcPlace(drops[i])
+        if place then
+          place.chance = drops[i + 1]
+          info.drops[#info.drops + 1] = place
+        end
+      end
+      info.dropCount = info.dropCount + (item[6] or 0)
+      local objects = item[7]
+      for i = 1, #objects, 2 do
+        local object = D.objects[objects[i]]
+        if object then
+          local place = { npc = localName(object), zone = zoneName(object[3]), area = object[3], chance = objects[i + 1] }
+          if (object[6] or 1) <= MANY_SPAWNS then place.x, place.y = object[4], object[5] end
+          info.objects[#info.objects + 1] = place
+        end
+      end
+      for _, questID in ipairs(item[8]) do
+        local quest = D.quests[questID]
+        if quest then
+          info.quests[#info.quests + 1] = { title = localName(quest), giver = quest[3] and npcPlace(quest[3]) or nil }
+        end
+      end
+      if item[9] then info.rep = { faction = item[9], rank = item[10] } end
+    end
+  end
+  local zone = currentZone()
+  table.sort(info.trainers, byDistance(zone))
+  table.sort(info.vendors, byDistance(zone))
+  table.sort(info.drops, function(a, b) return (a.chance or 0) > (b.chance or 0) end)
+  return info
+end

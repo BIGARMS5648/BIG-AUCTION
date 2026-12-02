@@ -85,61 +85,154 @@ local refreshSoon = Util.Debouncer(0.2, refresh)
 local refreshLater = Util.Debouncer(1, refresh)
 
 local MAX_PLACES = 3
+local WORLD_DROP = 12 -- dropped by more mobs than this: a world drop
 
-local function addPlaces(places, label, right)
+-- places seen in person first, then the built-in ones not named yet
+local function merged(visited, builtin)
+  local out, seen = {}, {}
+  for _, place in ipairs(visited or {}) do
+    out[#out + 1] = place
+    seen[place.npc] = true
+  end
+  for _, place in ipairs(builtin or {}) do
+    if not seen[place.npc] then out[#out + 1] = place end
+  end
+  return out
+end
+
+local function chanceText(chance)
+  if not chance then return nil end
+  if chance >= 10 then return ("%d%%"):format(math.floor(chance + 0.5)) end
+  if chance >= 1 then return ("%.1f%%"):format(chance) end
+  return ("%.2f%%"):format(chance)
+end
+
+local function addPlaces(places, extra)
   for index, place in ipairs(places) do
     if index > MAX_PLACES then
-      GameTooltip:AddLine(L.CRAFT_MORE_PLACES:format(#places - MAX_PLACES), c.mute[1], c.mute[2], c.mute[3])
+      GameTooltip:AddLine("   " .. L.CRAFT_MORE_PLACES:format(#places - MAX_PLACES), c.mute[1], c.mute[2], c.mute[3])
       break
     end
-    GameTooltip:AddDoubleLine(label:format(place.npc), right(place), 1, 1, 1, 1, 1, 1)
-    local detail = Teach.PlaceText(place)
-    if place.skill and place.rank then detail = detail .. "  ·  " .. L.CRAFT_NEEDS_SKILL:format(place.skill, place.rank) end
-    GameTooltip:AddLine("   " .. detail, c.dim[1], c.dim[2], c.dim[3], true)
+    local text = "   " .. place.npc
+    local more = extra and extra(place)
+    if more then text = text .. " " .. more end
+    text = text .. "  " .. T.Colorize(Teach.PlaceText(place), c.dim)
+    if not place.builtin then text = text .. " " .. T.Colorize(L.CRAFT_CONFIRMED, c.green) end
+    GameTooltip:AddLine(text, 1, 1, 1)
   end
+end
+
+local function heading(left, right)
+  GameTooltip:AddDoubleLine(left, right or "", c.blue[1], c.blue[2], c.blue[3], 1, 1, 1)
+end
+
+local function standing(rank)
+  local label = rank and _G["FACTION_STANDING_LABEL" .. (rank + 1)]
+  if type(label) == "string" then return label end
+  local labels = {}
+  for text in L.REP_STANDINGS:gmatch("[^,]+") do labels[#labels + 1] = text end
+  return rank and labels[rank + 1] or ""
+end
+
+local function factionName(id)
+  if C_Reputation and C_Reputation.GetFactionDataByID then
+    local ok, info = pcall(C_Reputation.GetFactionDataByID, id)
+    if ok and type(info) == "table" and info.name then return info.name end
+  end
+  return "#" .. tostring(id)
+end
+
+-- How a recipe not learned yet is learned, in a word for its row
+local function sourceTag(r)
+  local where, data = r.where, r.data
+  if (where and #where.trainers > 0) or (data and #data.trainers > 0) then return L.CRAFT_AT_TRAINER end
+  if (where and #where.vendors > 0) or (data and #data.vendors > 0) then return L.CRAFT_AT_VENDOR end
+  if data and #data.quests > 0 then return L.CRAFT_AT_QUEST end
+  if data and (data.dropCount > 0 or #data.objects > 0) then return L.CRAFT_AT_DROP end
+  return nil
 end
 
 -- who teaches a recipe not learned yet, and where they stand
 local function addWhere(r)
   local where = r.where or { trainers = {}, vendors = {} }
+  local data = r.data
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine(L.CRAFT_WHERE, c.gold[1], c.gold[2], c.gold[3])
   local any = false
-  if #where.trainers > 0 then
+
+  local trainers = merged(where.trainers, data and data.trainers)
+  if #trainers > 0 then
     any = true
-    addPlaces(where.trainers, L.CRAFT_TRAINER_NPC, function(place)
-      return place.cost and Util.Money(place.cost) or L.CRAFT_FREE
+    local first = where.trainers[1]
+    local rank = (data and data.rank) or (first and first.rank)
+    local cost = (first and first.cost) or (data and data.cost)
+    local label = L.CRAFT_SRC_TRAINER
+    if rank and profession then label = label .. "  ·  " .. L.CRAFT_NEEDS_SKILL:format(profession, rank) end
+    heading(label, cost and Util.Money(cost) or nil)
+    addPlaces(trainers)
+  end
+
+  local vendors = merged(where.vendors, data and data.vendors)
+  if #vendors > 0 then
+    any = true
+    local price = vendors[1].price
+    local right = price and Util.Money(price) or nil
+    if vendors[1].extended then right = (right and right .. " + " or "") .. L.CRAFT_OTHER_COST end
+    heading(L.CRAFT_SRC_VENDOR, right)
+    addPlaces(vendors, function(place)
+      return place.limited and T.Colorize("(" .. L.CRAFT_LIMITED .. ")", c.amber) or nil
     end)
   end
-  if #where.vendors > 0 then
+
+  if data and #data.quests > 0 then
     any = true
-    addPlaces(where.vendors, L.CRAFT_VENDOR_NPC, function(place)
-      local text
-      if place.price then text = Util.Money(place.price) end
-      if place.extended then text = (text and text .. " + " or "") .. L.CRAFT_OTHER_COST end
-      text = text or "-"
-      if place.limited then text = text .. " " .. T.Colorize("(" .. L.CRAFT_LIMITED .. ")", c.amber) end
-      return text
-    end)
+    heading(L.CRAFT_SRC_QUEST)
+    for _, quest in ipairs(data.quests) do
+      local text = "   " .. quest.title
+      if quest.giver then
+        text = text .. "  " .. T.Colorize(quest.giver.npc .. " · " .. Teach.PlaceText(quest.giver), c.dim)
+      end
+      GameTooltip:AddLine(text, 1, 1, 1)
+    end
   end
+
+  if data and data.dropCount > WORLD_DROP then
+    any = true
+    heading(L.CRAFT_SRC_WORLD_DROP:format(data.dropCount))
+  elseif data and #data.drops > 0 then
+    any = true
+    heading(L.CRAFT_SRC_DROP)
+    addPlaces(data.drops, function(place) return T.Colorize("(" .. chanceText(place.chance) .. ")", c.mute) end)
+  end
+  if data and #data.objects > 0 then
+    any = true
+    heading(L.CRAFT_SRC_OBJECT)
+    addPlaces(data.objects)
+  end
+  if data and data.rep then
+    GameTooltip:AddLine(L.CRAFT_REP_NEEDED:format(factionName(data.rep.faction), standing(data.rep.rank)),
+      c.amber[1], c.amber[2], c.amber[3], true)
+  end
+
   if r.recipePrice then
     any = true
     local label = r.recipeListed and L.CRAFT_RECIPE_PRICE or L.CRAFT_RECIPE_PRICE_SEEN
-    GameTooltip:AddDoubleLine(label, Util.Money(r.recipePrice, true), 1, 1, 1, 1, 1, 1)
+    heading(label, Util.Money(r.recipePrice, true))
     if r.payback then
-      GameTooltip:AddDoubleLine(L.CRAFT_PAYBACK_LABEL, L.CRAFT_PAYBACK:format(r.payback), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+      GameTooltip:AddDoubleLine("   " .. L.CRAFT_PAYBACK_LABEL, L.CRAFT_PAYBACK:format(r.payback),
+        c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
     end
   end
   if r.source then
     any = true
     GameTooltip:AddLine(r.source, c.dim[1], c.dim[2], c.dim[3], true)
   end
-  -- a merchant already answers it; otherwise say the trainers are no use
-  if #where.trainers == 0 and #where.vendors == 0 and where.notAtTrainers then
+  if not data and #trainers == 0 and #vendors == 0 and where.notAtTrainers then
     GameTooltip:AddLine(L.CRAFT_NOT_AT_TRAINER, c.amber[1], c.amber[2], c.amber[3], true)
   elseif not any then
     GameTooltip:AddLine(L.CRAFT_WHERE_UNKNOWN, c.mute[1], c.mute[2], c.mute[3], true)
   end
+  if data then GameTooltip:AddLine(L.CRAFT_DATA_NOTE, c.mute[1], c.mute[2], c.mute[3], true) end
 end
 
 local function showRecipe(row, r)
@@ -213,12 +306,8 @@ function page.build(container)
         end
         if not r.learned then
           local extra = T.Colorize(L.CRAFT_UNLEARNED_TAG, c.amber)
-          local where = r.where
-          if where and #where.trainers > 0 then
-            extra = extra .. "  ·  " .. L.CRAFT_AT_TRAINER
-          elseif where and #where.vendors > 0 then
-            extra = extra .. "  ·  " .. L.CRAFT_AT_VENDOR
-          end
+          local tag = sourceTag(r)
+          if tag then extra = extra .. "  ·  " .. tag end
           if r.recipePrice then
             extra = extra .. "  ·  " .. L.CRAFT_RECIPE_SHORT:format(Util.MoneyPlain(r.recipePrice))
             if r.payback then extra = extra .. "  ·  " .. L.CRAFT_PAYBACK:format(r.payback) end

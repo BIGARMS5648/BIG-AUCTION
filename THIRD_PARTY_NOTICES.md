@@ -1,8 +1,8 @@
 # Third-party notices
 
-BIG AUCTION bundles the following third-party works. Both are redistributed
-unmodified in their original form (the icons rasterized to the texture format
-the game reads), together with their license texts.
+BIG AUCTION bundles the following third-party works, together with their
+license texts. The font and icons are redistributed unmodified in their
+original form (the icons rasterized to the texture format the game reads).
 
 ## Pretendard
 
@@ -35,6 +35,28 @@ Contributors 2022.
 
 The icons were rasterized from the unmodified SVG sources to 64x64 white
 textures by `tools/build-assets/build.mjs`.
+
+## pfQuest database
+
+- File: `BigAuction/Data/Recipes.lua` (the NPC and object names in English and
+  Korean, where they stand, and which mobs drop which recipe item)
+- Source: https://github.com/shagu/pfQuest (`db/`)
+- License: MIT License — full text in `BigAuction/Data/LICENSE-pfQuest.txt`
+
+Copyright (c) 2017-2021 Eric Mauser (Shagu)
+
+`tools/recipe-db/build.py` selects and reshapes these entries; it reads the
+pfQuest files as data and never runs them.
+
+## Facts from CMaNGOS classic-db
+
+`BigAuction/Data/Recipes.lua` also records facts about the original world
+(1.12): which trainer teaches which recipe, the skill and cost it needs, which
+merchant sells which recipe item, which quest rewards it, and which item
+teaches which recipe. `tools/recipe-db/build.py` looked them up in the CMaNGOS
+classic-db (https://github.com/cmangos/classic-db, GNU GPL v3). No part of
+that database, its SQL or its text, is included: only the resulting numbers
+(NPC, item, quest and spell IDs, skill ranks and prices).
 
 ## Not bundled
 

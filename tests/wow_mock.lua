@@ -38,6 +38,8 @@ M.npcName = nil -- the NPC being talked to
 M.trainer = nil -- { kind = "Tradeskills", skill = "Blacksmithing", step, services = { { name, type, cost, rank } } }
 M.trainerFilters = { available = true, unavailable = true, used = false }
 M.position = nil -- { x, y } on the current map, 0..1
+M.areas = {} -- areaID -> name the client gives (C_Map.GetAreaInfo)
+M.factions = {} -- factionID -> name
 M.shift = false
 M.cursor = { 0, 0 }
 M.errors = {}
@@ -1610,6 +1612,13 @@ function M.install()
     HasInboxMoney = function(index) return M.inbox[index] ~= nil and M.inbox[index].money > 0 end,
   })
 
+  G.C_Reputation = namespace("C_Reputation", {
+    GetFactionDataByID = function(factionID)
+      local name = M.factions[factionID]
+      return name and { factionID = factionID, name = name, reaction = 4 } or nil
+    end,
+  })
+
   G.C_Trainer = namespace("C_Trainer", {
     GetTrainerType = function()
       return G.Enum.TrainerType[M.trainer and M.trainer.kind or "General"]
@@ -1618,6 +1627,10 @@ function M.install()
 
   G.C_Map = namespace("C_Map", {
     GetBestMapForUnit = function(unit) return unit == "player" and M.mapID or nil end,
+    GetAreaInfo = function(areaID)
+      assert(type(areaID) == "number", "GetAreaInfo: area ID expected")
+      return M.areas[areaID]
+    end,
     GetPlayerMapPosition = function(mapID, unit)
       assert(type(mapID) == "number" and unit == "player", "GetPlayerMapPosition: map and unit expected")
       if not M.position then return nil end

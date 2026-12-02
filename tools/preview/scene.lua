@@ -47,7 +47,8 @@ local items = {
   { 858, name("하급 치유 물약", "Lesser Healing Potion"), 1, 0, 25, true },
   { 3383, name("지혜의 비약", "Elixir of Wisdom"), 1, 0, 30, true },
   { 3389, name("방어의 비약", "Elixir of Defense"), 1, 0, 20, true },
-  { 3393, name("제조법: 지혜의 비약", "Recipe: Elixir of Wisdom"), 2, 9, 1 * S, false },
+  { 3824, name("암흑 오일", "Shadow Oil"), 1, 0, 60, true },
+  { 6068, name("조제법: 암흑 오일", "Recipe: Shadow Oil"), 1, 9, 3 * S + 75, false },
 }
 for _, item in ipairs(items) do
   M.addItem(item[1], { name = item[2], quality = item[3], classID = item[4], sellPrice = item[5], commodity = item[6], itemLevel = 28 })
@@ -74,6 +75,7 @@ local markets = {
   { 858, 48 * S },
   { 3383, 1 * G + 20 * S },
   { 3389, 75 * S },
+  { 3824, 1 * G + 10 * S },
 }
 for _, market in ipairs(markets) do
   local id, price = market[1], market[2]
@@ -84,7 +86,7 @@ M.addAuction(15210, 1, 6 * G + 50 * S)
 for i = 1, 5 do M.addAuction(15210, 1, 28 * G + i * 37 * S) end
 M.addAuction(9801, 1, 2 * G + 40 * S, { bonus = "12721" })
 for i = 1, 4 do M.addAuction(9801, 1, 17 * G + i * 21 * S, { bonus = "12721" }) end
-M.addAuction(3393, 1, 4 * G + 50 * S)
+M.addAuction(6068, 1, 4 * G + 50 * S)
 M.addAuction(12974, 1, 55 * G)
 for i = 1, 4 do M.addAuction(12974, 1, 148 * G + i * G) end
 for i = 1, 5 do M.addAuction(6660, 1, 44 * G + i * 55 * S) end
@@ -372,32 +374,37 @@ M.profession = {
       reagents = { { 765, 2 }, { 2450, 2 }, { 3371, 1 } } },
     [3177] = { name = name("방어의 비약", "Elixir of Defense"), output = 3389, learned = false,
       reagents = { { 2450, 2 }, { 765, 1 }, { 3371, 1 } } },
+    [3449] = { name = name("암흑 오일", "Shadow Oil"), output = 3824, learned = false,
+      reagents = { { 765, 3 }, { 2450, 2 }, { 3372, 1 } } },
   },
 }
--- a walk through the city: the alchemy trainer, then a merchant with recipes
+-- zone names as the Korean client gives them (the English ones come with the data)
+if korean then
+  M.areas = {
+    [12] = "엘윈 숲", [1519] = "스톰윈드", [1537] = "아이언포지", [38] = "모단 호수", [33] = "가시덤불 골짜기",
+    [141] = "텔드랏실", [331] = "잿빛 골짜기", [15] = "먼지진흙 습지대", [357] = "페랄라스", [10] = "그늘숲",
+    [400] = "버섯구름 봉우리",
+  }
+end
+-- in Stormwind: the alchemy trainer there was visited once, the rest comes from the built-in data
 M.maps[1453] = name("스톰윈드", "Stormwind City")
 M.mapID = 1453
-M.subZone = name("구시가지", "Old Town")
-M.position = { 0.4637, 0.7921 }
-M.npcName = name("연금술사 리나", "Alchemist Lina")
+M.position = { 0.465, 0.797 }
+M.npcName = name("릴리시아 나이트브리즈", "Lilyssia Nightbreeze")
 M.trainer = {
   kind = "Tradeskills", skill = name("연금술", "Alchemy"),
   services = {
     { name = name("최하급 치유 물약", "Minor Healing Potion"), type = "used", cost = 10 },
-    { name = name("방어의 비약", "Elixir of Defense"), type = "unavailable", cost = 1 * G + 50 * S, rank = 130 },
+    { name = name("방어의 비약", "Elixir of Defense"), type = "unavailable", cost = 1800, rank = 130 },
   },
 }
 M.fireEvent("TRAINER_SHOW")
 M.advance(1)
-M.trainer = nil
-M.subZone = name("상업 지구", "Trade District")
-M.position = { 0.6412, 0.6018 }
-M.npcName = name("약초상 엘다", "Herbalist Elda")
-M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 }, { itemID = 3393, price = 9 * G, available = 1 } }
+M.trainer, M.npcName, M.position = nil, nil, nil
+M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 } }
 M.merchantOpen = true
 M.fireEvent("MERCHANT_SHOW")
 M.fireEvent("MERCHANT_CLOSED")
-M.npcName, M.subZone, M.position, M.mapID = nil, nil, nil, 1429
 M.fireEvent("TRADE_SKILL_SHOW")
 M.advance(1)
 ns.Main:Show("craft")
@@ -415,8 +422,9 @@ local function hoverRecipe(label, file)
   button:GetScript("OnLeave")(button)
 end
 hoverRecipe(name("방어의 비약", "Elixir of Defense"), "craft-where-trainer")
-hoverRecipe(name("지혜의 비약", "Elixir of Wisdom"), "craft-where-vendor")
+hoverRecipe(name("암흑 오일", "Shadow Oil"), "craft-where-vendor")
 M.click(ns.Main.pages.craft.ui.which.chips[1])
+M.mapID = 1429
 
 -- farming: an hour in two zones
 M.maps = { [1429] = name("엘윈 숲", "Elwynn Forest"), [1436] = name("서부 몰락지대", "Westfall") }
