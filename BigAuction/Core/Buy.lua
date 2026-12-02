@@ -12,7 +12,7 @@ local Util, DB, Deals, AH = ns.Util, ns.DB, ns.Deals, ns.AH
 local Buy = {}
 ns.Buy = Buy
 
-local floor, min = math.floor, math.min
+local min = math.min
 local GetTime = GetTime
 
 local MAX_KEY_SEARCHES = 8 -- variants of one item tried before giving up
@@ -26,7 +26,7 @@ local function makeKey(itemID, itemLevel)
   return C_AuctionHouse.MakeItemKey(itemID, itemLevel or 0, 0, 0)
 end
 
-local function resolveKeys(deal, callback, front)
+local function resolveKeys(deal, callback, tag, front)
   if deal.live and deal.live.itemKey then
     callback({ deal.live.itemKey })
     return
@@ -98,7 +98,7 @@ local function resolveKeys(deal, callback, front)
     local keys = order(found)
     if #keys == 0 then keys = { makeKey(itemID) } end
     callback(keys)
-  end, nil, "verify", front)
+  end, nil, tag, front)
 end
 
 ----------------------------------------------------------------------------
@@ -114,6 +114,30 @@ local function matches(deal, result)
   return false
 end
 
+-- Search the live listing of a target { key, itemID, link, live } (a deal or
+-- an inventory entry): finds the auction house key its auctions are under.
+-- callback(result, err), result as AH:Search returns it
+function Buy:Lookup(target, callback, tag, front)
+  resolveKeys(target, function(keys)
+    local index = 0
+    local function nextKey()
+      index = index + 1
+      AH:Search(keys[index], function(result, err)
+        if not result then
+          callback(nil, err)
+          return
+        end
+        if not matches(target, result) and keys[index + 1] and index < MAX_KEY_SEARCHES then
+          nextKey()
+          return
+        end
+        callback(result)
+      end, tag, front)
+    end
+    nextKey()
+  end, tag, front)
+end
+
 -- callback(stillGood, err)
 function Buy:Verify(deal, callback, front)
   if not AH.open then
@@ -125,33 +149,17 @@ function Buy:Verify(deal, callback, front)
   deal.state = "verifying"
   ns:Fire("DEAL_CHANGED", deal)
 
-  local function done(ok, err)
-    if deal.state == "verifying" then deal.state = previous end
+  self:Lookup(deal, function(result, err)
+    local ok = false
+    if result then
+      ok = Deals:ApplyLive(deal, result)
+    elseif deal.state == "verifying" then
+      deal.state = previous
+    end
     ns:Fire("DEAL_CHANGED", deal)
     announce()
     if callback then callback(ok, err) end
-  end
-
-  resolveKeys(deal, function(keys)
-    local index = 0
-    local function nextKey()
-      index = index + 1
-      local itemKey = keys[index]
-      AH:Search(itemKey, function(result, err)
-        if not result then
-          done(false, err)
-          return
-        end
-        if not matches(deal, result) and keys[index + 1] and index < MAX_KEY_SEARCHES then
-          nextKey()
-          return
-        end
-        local ok = Deals:ApplyLive(deal, result)
-        done(ok)
-      end, "verify", front)
-    end
-    nextKey()
-  end, front)
+  end, "verify", front)
 end
 
 -- Confirm the most valuable unconfirmed deals after a scan.

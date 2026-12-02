@@ -44,33 +44,14 @@ page.refresh = refresh
 local refreshSoon = Util.Debouncer(0.15, refresh)
 
 function page.build(container)
-  local cards = {}
-  ui.cards = cards
-  local defs = {
+  local row, cards = W.StatRow(container, {
     { "spent", "shopping-cart", L.CARD_SPENT },
     { "earned", "hand-coins", L.CARD_EARNED },
     { "profit", "piggy-bank", L.CARD_REALIZED },
     { "held", "box", L.CARD_HELD },
-  }
-  local row = CreateFrame("Frame", nil, container)
+  }, ns.Main.CONTENT_WIDTH - PAD * 2)
   row:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
-  row:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
-  row:SetHeight(62)
-  local gap = 12
-  for index, def in ipairs(defs) do
-    local card = W.Stat(row, def[2], def[3])
-    card.index = index
-    cards[def[1]] = card
-  end
-  row:SetScript("OnSizeChanged", function(self, width)
-    local each = (width - gap * (#defs - 1)) / #defs
-    for _, def in ipairs(defs) do
-      local card = cards[def[1]]
-      card:ClearAllPoints()
-      card:SetPoint("TOPLEFT", self, "TOPLEFT", (card.index - 1) * (each + gap), 0)
-      card:SetWidth(each)
-    end
-  end)
+  ui.cards = cards
 
   local armed = false
   local reset

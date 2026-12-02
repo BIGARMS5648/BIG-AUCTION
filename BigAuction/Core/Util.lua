@@ -57,6 +57,11 @@ function Util.Money(copper, precise)
   return negative and ("-" .. text) or text
 end
 
+-- The same without colour codes, for labels on coloured buttons.
+function Util.MoneyPlain(copper, precise)
+  return (Util.Money(copper, precise):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
 -- Plain "12.5" gold number for edit boxes.
 function Util.GoldNumber(copper)
   local gold = (copper or 0) / 10000

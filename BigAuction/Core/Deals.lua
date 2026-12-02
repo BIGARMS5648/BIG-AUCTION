@@ -322,6 +322,15 @@ function Deals:ApplyLive(deal, result, isSibling)
   else
     self.snapshot[deal.key] = nil
   end
+  -- ... and neither must the "lowest price now" (tooltips, resale prices)
+  local rec = DB:Get(deal.key)
+  if rec then
+    if levels[1] then
+      rec.mn = levels[1].p
+    else
+      rec.q = 0
+    end
+  end
 
   if not evaluated then
     deal.state = "gone"

@@ -517,6 +517,23 @@ function W.Stat(parent, icon, label)
   return card
 end
 
+-- A row of equally wide stat cards. defs: { { key, icon, label }, ... }
+-- returns the row frame and the cards by key
+function W.StatRow(parent, defs, width, gap)
+  gap = gap or 12
+  local row = CreateFrame("Frame", nil, parent)
+  row:SetSize(width, 62)
+  local each = (width - gap * (#defs - 1)) / #defs
+  local cards = {}
+  for index, def in ipairs(defs) do
+    local card = W.Stat(row, def[2], def[3])
+    card:SetWidth(each)
+    card:SetPoint("TOPLEFT", row, "TOPLEFT", (index - 1) * (each + gap), 0)
+    cards[def[1]] = card
+  end
+  return row, cards
+end
+
 ----------------------------------------------------------------------------
 -- sparkline: a tiny price chart drawn with line segments
 

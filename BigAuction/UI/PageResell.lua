@@ -163,17 +163,7 @@ function page.build(container)
     {
       key = "name", title = L.COL_ITEM, flex = true,
       sort = function(entry) return (entryName(entry)) end,
-      create = function(row)
-        local cell = W.ItemCell(row)
-        cell:SetHeight(34)
-        cell.name:ClearAllPoints()
-        cell.name:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 8, 0)
-        cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
-        cell.sub = W.Text(cell, 10, "regular", c.mute)
-        cell.sub:SetPoint("BOTTOMLEFT", cell.icon, "BOTTOMRIGHT", 8, 0)
-        cell.sub:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
-        return cell
-      end,
+      create = function(row) return W.ItemCell(row, true) end,
       place = W.PlaceItemCell,
       update = function(cell, entry)
         local info = view[entry]

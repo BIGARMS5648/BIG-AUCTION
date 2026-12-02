@@ -15,6 +15,9 @@ local WIDTH, HEIGHT = 1040, 640
 local SIDEBAR = 178
 local HEADER = 64
 
+Main.CONTENT_WIDTH = WIDTH - SIDEBAR
+Main.CONTENT_HEIGHT = HEIGHT - HEADER
+
 local frame
 
 -- page: { id, title, icon, build = function(container), refresh = function() }

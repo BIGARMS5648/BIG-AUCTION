@@ -89,7 +89,7 @@ end
 
 ns.defaults = {
   -- deal finder
-  minProfit = 10000, -- copper of net profit a deal must make (1g)
+  minProfit = 5000, -- copper of net profit a deal must make (50s)
   minROI = 20, -- percent of the purchase price
   maxSpend = 0, -- copper per deal, 0 = no limit
   maxShare = 35, -- percent of the listed supply a flip may buy up

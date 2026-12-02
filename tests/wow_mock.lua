@@ -106,12 +106,44 @@ local V = { TOPLEFT = "t", TOP = "t", TOPRIGHT = "t", BOTTOMLEFT = "b", BOTTOM =
 local SCREEN_W, SCREEN_H = 1920, 1080
 local resolving = {}
 
+-- advance widths of the bundled fonts (tools/preview/gen_font_metrics.py)
+local metricsOk, fontMetrics = pcall(dofile, (MOCK_ROOT or "tests") .. "/font_metrics.lua")
+if not metricsOk then fontMetrics = nil end
+
+local function codepoint(char)
+  local b1, b2, b3 = char:byte(1, 3)
+  if #char == 1 then return b1 end
+  if #char == 2 then return (b1 - 192) * 64 + (b2 - 128) end
+  if #char == 3 then return (b1 - 224) * 4096 + (b2 - 128) * 64 + (b3 - 128) end
+  return 0x10000
+end
+
+function M.plainText(text)
+  return ((text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""))
+end
+
 local function textWidth(object)
-  local text = (object.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
-  -- count UTF-8 characters, wide ones (Hangul) as wider
+  local text = M.plainText(object.text)
+  local file = (object.fontFile or ""):lower()
+  local weight = (file:find("semibold") and "semibold") or (file:find("bold") and "bold") or "regular"
+  local metrics = fontMetrics and fontMetrics[weight]
   local width = 0
   for char in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-    width = width + (#char > 1 and 1 or 0.55)
+    local advance
+    if metrics then
+      local cp = codepoint(char)
+      if cp >= 32 and cp < 127 then
+        advance = metrics.ascii[cp - 31]
+      elseif cp >= 0xAC00 and cp <= 0xD7A3 then
+        advance = metrics.hangul
+      else
+        advance = metrics.extra[cp] or metrics.hangul
+      end
+      advance = advance / 1000
+    else
+      advance = #char > 1 and 1 or 0.55
+    end
+    width = width + advance
   end
   return width * (object.fontSize or 12)
 end
@@ -164,6 +196,7 @@ local function rect(object)
   return left, bottom, width, height
 end
 M.rect = rect
+M.H, M.V = H, V
 
 ----------------------------------------------------------------------------
 -- widget objects
@@ -301,9 +334,19 @@ function methods:UnregisterEvent(event)
   if eventFrames[event] then eventFrames[event][self] = nil end
 end
 
-function methods:CreateTexture(name, layer, template, sublevel) return M.newRegion("Texture", self, name) end
-function methods:CreateFontString(name, layer, template) return M.newRegion("FontString", self, name) end
-function methods:CreateLine(name, layer, template, sublevel) return M.newRegion("Line", self, name) end
+local LAYERS = { BACKGROUND = 1, BORDER = 2, ARTWORK = 3, OVERLAY = 4, HIGHLIGHT = 5 }
+local function region(objectType, parent, name, layer, sublevel)
+  assert(layer == nil or LAYERS[layer], "bad draw layer " .. tostring(layer))
+  assert(sublevel == nil or (type(sublevel) == "number" and sublevel >= -8 and sublevel <= 7), "bad sublevel " .. tostring(sublevel))
+  local object = M.newRegion(objectType, parent, name)
+  object.layer, object.sublevel = LAYERS[layer or "ARTWORK"], sublevel or 0
+  return object
+end
+function methods:CreateTexture(name, layer, template, sublevel) return region("Texture", self, name, layer, sublevel) end
+function methods:CreateFontString(name, layer, template) return region("FontString", self, name, layer) end
+function methods:CreateLine(name, layer, template, sublevel) return region("Line", self, name, layer, sublevel) end
+function methods:SetClipsChildren(clips) self.clips = clips and true or false end
+function methods:SetWordWrap(wrap) self.wrap = wrap and true or false end
 
 function methods:SetFrameLevel(level) self.level = level end
 function methods:GetFrameLevel() return self.level or 1 end
@@ -345,7 +388,10 @@ function methods:SetTextColor(r, g, b, a)
   assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetTextColor: numbers expected")
   self.color = { r, g, b, a }
 end
-function methods:SetJustifyH(j) assert(j == "LEFT" or j == "RIGHT" or j == "CENTER", "SetJustifyH: " .. tostring(j)) end
+function methods:SetJustifyH(j)
+  assert(j == "LEFT" or j == "RIGHT" or j == "CENTER", "SetJustifyH: " .. tostring(j))
+  self.justifyH = j
+end
 function methods:SetJustifyV(j) assert(j == "TOP" or j == "MIDDLE" or j == "BOTTOM", "SetJustifyV: " .. tostring(j)) end
 
 -- textures
@@ -359,6 +405,7 @@ function methods:GetTexture() return self.texture end
 function methods:SetColorTexture(r, g, b, a)
   assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture: numbers expected")
   self.texture = "color"
+  self.colorTexture = { r, g, b, a or 1 }
 end
 function methods:SetVertexColor(r, g, b, a)
   assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetVertexColor: numbers expected")
@@ -367,12 +414,20 @@ end
 function methods:SetTexCoord(...)
   local n = select("#", ...)
   assert(n == 4 or n == 8, "SetTexCoord: 4 or 8 numbers expected")
+  self.coords = { ... }
 end
-function methods:SetThickness(t) assert(type(t) == "number") end
+function methods:SetThickness(t)
+  assert(type(t) == "number")
+  self.thickness = t
+end
 function methods:SetStartPoint(point, relativeTo, x, y)
   assert(H[point] and type(relativeTo) == "table", "SetStartPoint: point and region expected")
+  self.from = { point = point, relativeTo = relativeTo, x = x or 0, y = y or 0 }
 end
-methods.SetEndPoint = methods.SetStartPoint
+function methods:SetEndPoint(point, relativeTo, x, y)
+  assert(H[point] and type(relativeTo) == "table", "SetEndPoint: point and region expected")
+  self.to = { point = point, relativeTo = relativeTo, x = x or 0, y = y or 0 }
+end
 
 -- buttons
 function methods:SetEnabled(enabled) self.enabled = enabled and true or false end
@@ -394,12 +449,18 @@ function methods:SetValueStep(step) self.step = step end
 function methods:SetValue(value)
   local changed = self.value ~= value
   self.value = value
+  if self.thumb and self.low and self.high and self.high > self.low then
+    local _, _, width = rect(self)
+    self.thumb.points[1].x = (value - self.low) / (self.high - self.low) * width
+  end
   if changed and self.objectType == "Slider" then runScript(self, "OnValueChanged", value, false) end
 end
 function methods:GetValue() return self.value end
 function methods:SetThumbTexture(asset)
-  self.thumb = M.newRegion("Texture", self)
+  self.thumb = region("Texture", self, nil, "OVERLAY")
   if type(asset) == "string" then self.thumb:SetTexture(asset) end
+  -- the client keeps the thumb on the track at the current value
+  self.thumb.points = { { point = "CENTER", relativeTo = self, relativePoint = "LEFT", x = 0, y = 0 } }
 end
 function methods:GetThumbTexture() return self.thumb end
 function methods:SetOrientation(o) assert(o == "HORIZONTAL" or o == "VERTICAL") end
@@ -454,9 +515,11 @@ local function meta(objectType)
   return m
 end
 
+local created = 0
 function M.newRegion(objectType, parent, name)
+  created = created + 1
   local object = setmetatable({
-    objectType = objectType, parent = parent, name = name, points = {}, shown = true, scripts = nil,
+    objectType = objectType, parent = parent, name = name, points = {}, shown = true, scripts = nil, order = created,
   }, meta(objectType))
   if parent then
     parent.regions = parent.regions or {}
@@ -472,8 +535,9 @@ function M.CreateFrame(frameType, name, parent, template)
   assert(name == nil or type(name) == "string", "CreateFrame: name must be a string")
   assert(parent == nil or (type(parent) == "table" and parent.points), "CreateFrame: bad parent")
   assert(template == nil, "CreateFrame: the addon should not need templates")
+  created = created + 1
   local frame = setmetatable({
-    objectType = frameType, parent = parent, name = name, points = {}, shown = true, scripts = {}, children = {},
+    objectType = frameType, parent = parent, name = name, points = {}, shown = true, scripts = {}, children = {}, order = created,
   }, meta(frameType))
   if parent then parent.children[#parent.children + 1] = frame end
   frames[#frames + 1] = frame
@@ -603,6 +667,9 @@ M.merchantRefuses = {}
 
 local nextAuctionID = 9000
 
+-- name of a random suffix variant of an item
+M.variantName = function(name) return name .. " of the Test" end
+
 function M.addItem(itemID, def)
   def.cached = def.cached ~= false
   M.items[itemID] = def
@@ -611,7 +678,7 @@ end
 function M.itemLink(itemID, bonus)
   local item = M.items[itemID]
   local name = item and item.name or "?"
-  if bonus then name = name .. " of the Test" end
+  if bonus then name = M.variantName(name) end
   local bonusPart = bonus and ("1:" .. bonus) or "0"
   -- item:id:enchant:gem1:gem2:gem3:gem4:suffixID:uniqueID:linkLevel:specID:modifiersMask:itemContext:numBonusIDs[:bonusIDs]
   return ("|cffffffff|Hitem:%d::::::::60::::%s:::::|h[%s]|h|r"):format(itemID, bonusPart, name)
@@ -669,7 +736,8 @@ function AH.GetItemKeyInfo(itemKey)
   local item = M.items[itemKey.itemID]
   if not item then return nil end
   return {
-    itemID = itemKey.itemID, battlePetSpeciesID = 0, itemName = item.name .. ((itemKey.itemSuffix or 0) ~= 0 and " of the Test" or ""),
+    itemID = itemKey.itemID, battlePetSpeciesID = 0,
+    itemName = (itemKey.itemSuffix or 0) ~= 0 and M.variantName(item.name) or item.name,
     quality = item.quality or 1, iconFileID = 134400, isPet = false, isCommodity = item.commodity or false,
     isEquipment = item.classID == 2 or item.classID == 4,
   }
@@ -1098,7 +1166,11 @@ function M.install()
   G.geterrorhandler = function() return reportError end
   G.print = function(...) M.chat[#M.chat + 1] = table.concat({ ... }, " ") end
   G.ITEM_QUALITY_COLORS = {}
-  for quality = 0, 5 do G.ITEM_QUALITY_COLORS[quality] = { r = 0.5, g = 0.5 + quality / 10, b = 0.5 } end
+  local qualities = { [0] = { 0.62, 0.62, 0.62 }, { 1, 1, 1 }, { 0.12, 1, 0 }, { 0, 0.44, 0.87 }, { 0.64, 0.21, 0.93 }, { 1, 0.5, 0 } }
+  for quality = 0, 5 do
+    local q = qualities[quality]
+    G.ITEM_QUALITY_COLORS[quality] = { r = q[1], g = q[2], b = q[3] }
+  end
   G.NUM_BAG_SLOTS = 4
   G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
   G.HandleModifiedItemClick = function(link) M.linked = link return true end

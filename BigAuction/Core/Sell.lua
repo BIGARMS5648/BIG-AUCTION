@@ -89,28 +89,17 @@ end
 function Sell:Refresh(entry, callback)
   if not AH.open then return end
   local id = tostring(entry.key)
-  local fake = { key = entry.key, itemID = entry.itemID, link = entry.link }
-  -- reuse the deal machinery to find the right auction house key
-  local itemKey = ns.Deals.itemKeys[entry.key]
-  if not itemKey then
-    local rec = DB:Get(entry.key)
-    if Util.IsGear(entry.itemID) and not (rec and rec.il) then
-      -- gear nobody scanned in this session: the scan price has to do
-      if callback then callback(false) end
-      return
-    end
-    itemKey = C_AuctionHouse.MakeItemKey(entry.itemID, rec and rec.il or 0, 0, 0)
-  end
-  AH:Search(itemKey, function(result)
+  local target = { key = entry.key, itemID = entry.itemID, link = entry.link }
+  local variant = Util.IsVariantKey(entry.key)
+  ns.Buy:Lookup(target, function(result)
     if not result then
       if callback then callback(false) end
       return
     end
     local lowest
-    local variant = Util.IsVariantKey(fake.key)
     for i = 1, #result.rows do
       local row = result.rows[i]
-      if not row.own and (not variant or Util.KeyFromLink(row.link, fake.itemID) == fake.key) then
+      if not row.own and (not variant or Util.KeyFromLink(row.link, entry.itemID) == entry.key) then
         lowest = row.p
         break
       end

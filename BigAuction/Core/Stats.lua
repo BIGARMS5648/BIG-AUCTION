@@ -57,15 +57,15 @@ end
 --
 -- Looks at the cheap end of the market, where items actually sell: the
 -- cheapest 30% of the units (at least 5 when there are that many), takes the
--- median of that window as the centre and averages what lies within +-50% of
--- it. A single underpriced or overpriced auction does not move the result.
+-- median of that window as the centre and averages what lies within +-30% of
+-- it. Underpriced lots (the deals) and overpriced ones do not move the result.
 function Stats.MarketValue(lots)
   local count = #lots
   if count == 0 then return nil end
   local total = Stats.TotalQuantity(lots)
   local window = min(total, max(ceil(total * 0.3), 5))
   local centre = priceAtUnit(lots, ceil(window / 2))
-  local low, high = centre * 0.5, centre * 1.5
+  local low, high = centre * 0.7, centre * 1.3
   local sum, units, seen = 0, 0, 0
   for i = 1, count do
     local lot = lots[i]

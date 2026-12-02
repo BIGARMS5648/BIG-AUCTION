@@ -154,19 +154,17 @@ end
 
 function page.build(container)
   local gap = 28
+  local each = (ns.Main.CONTENT_WIDTH - PAD * 2 - gap) / 2
   local left = CreateFrame("Frame", nil, container)
   left:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
   left:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD)
+  left:SetWidth(each)
   left.y = 0
   local right = CreateFrame("Frame", nil, container)
   right:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
   right:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD)
+  right:SetWidth(each)
   right.y = 0
-  container:SetScript("OnSizeChanged", function(_, width)
-    local each = (width - PAD * 2 - gap) / 2
-    left:SetWidth(each)
-    right:SetWidth(each)
-  end)
 
   local percent = function(value) return ("%d%%"):format(value) end
 

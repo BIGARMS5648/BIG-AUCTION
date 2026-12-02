@@ -115,7 +115,8 @@ end
 local function roll(rec, day, keepDays)
   local point = todayPoint(rec)
   if point then
-    local entry = ("%d,%d,%d"):format(point.day, point.mv, point.mn)
+    -- %.0f, not %d: the client's %d is 32 bit and a price can exceed it
+    local entry = ("%d,%.0f,%.0f"):format(point.day, point.mv, point.mn)
     local history = (rec.h and rec.h ~= "") and (rec.h .. ";" .. entry) or entry
     -- drop entries older than the retention window
     local oldest = day - keepDays

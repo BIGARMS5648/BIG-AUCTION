@@ -487,6 +487,8 @@ test("bought items are posted from the bags and their sale is booked", function(
   ns.Main:Show("resell")
   M.advance(15)
   check(M.findText(frame, "Raider's Blade"), "blade not on the resell page")
+  local cloak = Sell:Suggest(Ledger.Data().inv["9801:12721"])
+  equal(cloak, 20 * G, "variant resale price: one copper under its own suffix, not the price paid")
   local suggested = Sell:Suggest(Ledger.Data().inv["15210"])
   check(suggested > 5 * G and suggested < 31 * G, "odd blade price " .. suggested)
   equal(suggested, 30 * G + S - 1, "one copper under the cheapest competitor")

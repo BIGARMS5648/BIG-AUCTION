@@ -200,15 +200,15 @@ local function updateBuyButton(deal)
   local button = body.buy
   local pending = Buy.pending
   local wide, narrow = DETAIL_WIDTH - 32, DETAIL_WIDTH - 32 - 78
-  local action, label, enabled = nil, L.BUY_CHECK, false
-  local showCancel = false
+  local action, label
+  local enabled, showCancel = false, false
 
   if not AH.open then
     label = L.BUY_NEED_AH
   elseif pending then
     if pending.deal == deal and pending.kind == "commodity" and pending.stage == "confirm" then
       action, enabled = "confirm", true
-      label = L.BUY_CONFIRM:format(Util.Money(pending.total))
+      label = L.BUY_CONFIRM:format(Util.MoneyPlain(pending.total))
       showCancel = true
     else
       label = L.BUY_WORKING
@@ -222,9 +222,9 @@ local function updateBuyButton(deal)
     if plan then
       action, enabled = "buy", true
       if plan.commodity then
-        label = L.BUY_COMMODITY:format(Util.Comma(plan.units), Util.Money(plan.cost))
+        label = L.BUY_COMMODITY:format(Util.Comma(plan.units), Util.MoneyPlain(plan.cost))
       else
-        label = L.BUY_ITEM:format(Util.Money(plan.first.p), plan.units)
+        label = L.BUY_ITEM:format(Util.MoneyPlain(plan.first.p), plan.units)
       end
     else
       label = L.BUY_GONE
@@ -382,33 +382,14 @@ end
 
 function page.build(container)
   -- summary cards --------------------------------------------------------------
-  local cards = {}
-  ui.cards = cards
-  local defs = {
+  local row, cards = W.StatRow(container, {
     { "count", "sparkles", L.CARD_DEALS },
     { "profit", "trending-up", L.CARD_PROFIT },
     { "cost", "coins", L.CARD_COST },
     { "roi", "chart-line", L.CARD_ROI },
-  }
-  local row = CreateFrame("Frame", nil, container)
+  }, ns.Main.CONTENT_WIDTH - PAD * 2)
   row:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
-  row:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
-  row:SetHeight(62)
-  local gap = 12
-  for index, def in ipairs(defs) do
-    local card = W.Stat(row, def[2], def[3])
-    cards[def[1]] = card
-    card.index = index
-  end
-  row:SetScript("OnSizeChanged", function(self, width)
-    local each = (width - gap * (#defs - 1)) / #defs
-    for _, def in ipairs(defs) do
-      local card = cards[def[1]]
-      card:ClearAllPoints()
-      card:SetPoint("TOPLEFT", self, "TOPLEFT", (card.index - 1) * (each + gap), 0)
-      card:SetWidth(each)
-    end
-  end)
+  ui.cards = cards
 
   -- detail ---------------------------------------------------------------------
   local detail = buildDetail(container)
@@ -441,17 +422,7 @@ function page.build(container)
     {
       key = "name", title = L.COL_ITEM, flex = true,
       sort = function(deal) return dealName(deal) end,
-      create = function(tableRow)
-        local cell = W.ItemCell(tableRow)
-        cell:SetHeight(34)
-        cell.name:ClearAllPoints()
-        cell.name:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 8, 0)
-        cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
-        cell.sub = W.Text(cell, 10, "regular", c.mute)
-        cell.sub:SetPoint("BOTTOMLEFT", cell.icon, "BOTTOMRIGHT", 8, 0)
-        cell.sub:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
-        return cell
-      end,
+      create = function(tableRow) return W.ItemCell(tableRow, true) end,
       place = W.PlaceItemCell,
       update = function(cell, deal)
         cell.icon:SetTexture(Util.ItemIcon(deal.itemID))

@@ -136,7 +136,7 @@ local function updatePrompt()
     local price = ns.DB:VendorPrice(entry.itemID)
     if price then total = total + price * entry.qty end
   end
-  prompt:SetLabel(L.MERCHANT_PROMPT:format(#list, Util.Money(total)))
+  prompt:SetLabel(L.MERCHANT_PROMPT:format(#list, Util.MoneyPlain(total)))
   prompt:SetOn(not Sell.vendoring)
   prompt:Show()
 end

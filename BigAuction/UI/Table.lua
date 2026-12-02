@@ -379,21 +379,39 @@ function W.Table(parent, columns, options)
   end
 
   list:SetScript("OnSizeChanged", function(self) self:Refresh() end)
-  list:SetScript("OnShow", function(self) self:Refresh() end)
+  list:SetScript("OnShow", function(self)
+    self:Refresh()
+    -- anchors are resolved by the next frame at the latest: lay out once more
+    self:SetScript("OnUpdate", function(shown)
+      shown:SetScript("OnUpdate", nil)
+      shown.laidOutFor = nil
+      shown:Refresh()
+    end)
+  end)
   return list
 end
 
--- A ready-made "icon + name" cell for item columns.
-function W.ItemCell(row)
+-- A ready-made "icon + name" cell for item columns; with `twoLines` a small
+-- second line (cell.sub) sits under the name.
+function W.ItemCell(row, twoLines)
   local cell = CreateFrame("Frame", nil, row)
-  cell:SetHeight(26)
+  local size = twoLines and 30 or 24
+  cell:SetHeight(size + 2)
   cell.icon = cell:CreateTexture(nil, "ARTWORK")
-  cell.icon:SetSize(24, 24)
+  cell.icon:SetSize(size, size)
   cell.icon:SetPoint("LEFT", cell, "LEFT", 0, 0)
   cell.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   cell.name = W.Text(cell, 12, "semibold")
-  cell.name:SetPoint("LEFT", cell.icon, "RIGHT", 8, 0)
-  cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+  if twoLines then
+    cell.name:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 9, 0)
+    cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+    cell.sub = W.Text(cell, 10, "regular", c.mute)
+    cell.sub:SetPoint("BOTTOMLEFT", cell.icon, "BOTTOMRIGHT", 9, 1)
+    cell.sub:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+  else
+    cell.name:SetPoint("LEFT", cell.icon, "RIGHT", 8, 0)
+    cell.name:SetPoint("RIGHT", cell, "RIGHT", -4, 0)
+  end
   return cell
 end
 
