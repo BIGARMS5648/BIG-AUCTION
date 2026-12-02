@@ -328,7 +328,10 @@ local function processQuick(results, house, time)
             q = row.totalQuantity,
             il = itemKey.itemLevel,
           })
-          Deals:CollectQuick(itemID, itemID, minPrice, row.totalQuantity or 0, time)
+          -- our own auction may be the cheapest one: nothing to buy there
+          if not row.containsOwnerItem then
+            Deals:CollectQuick(itemID, itemID, minPrice, row.totalQuantity or 0, time)
+          end
         end
       end
     end

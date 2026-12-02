@@ -11,6 +11,7 @@ local PAD = 18
 
 local page = { id = "resell", title = L.PAGE_RESELL, icon = "package" }
 local ui = {}
+page.ui = ui
 local view = setmetatable({}, { __mode = "k" }) -- inventory entry -> numbers shown in its row
 local lastRefreshAll = 0
 

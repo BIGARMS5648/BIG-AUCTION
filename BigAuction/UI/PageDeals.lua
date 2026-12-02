@@ -12,6 +12,7 @@ local DETAIL_WIDTH = 286
 
 local page = { id = "deals", title = L.PAGE_DEALS, icon = "trending-up" }
 local ui = {}
+page.ui = ui
 local filter = "all"
 local search = ""
 local selected

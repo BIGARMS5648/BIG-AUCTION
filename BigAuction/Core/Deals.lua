@@ -53,11 +53,14 @@ function Deals.EvaluateFlip(levels, ctx, settings)
   if total <= 0 then return nil end
   local days = ctx.days or 0
 
-  -- never become the market: buy at most a share of what is listed. A
-  -- well-known price (3+ days of history) allows more.
+  -- Never become the market: buy at most a share of what is listed. A cheap
+  -- wall bigger than that is not a bargain, it is the new price. With a
+  -- well-known price (3+ days of history) more is allowed, and the cheapest
+  -- level always is: that is the classic snipe of a mispriced auction.
   local share = settings.maxShare / 100
   if days >= 3 then share = max(share, 0.6) end
-  local cap = max(levels[1].q, floor(total * share))
+  local cap = floor(total * share)
+  if days >= 3 then cap = max(cap, levels[1].q) end
 
   local keep = 1 - ctx.cut
   local roi = settings.minROI / 100
@@ -135,6 +138,8 @@ end
 
 ----------------------------------------------------------------------------
 -- deal list
+
+local KINDS = { "flip", "vendor" }
 
 local function dealId(kind, key)
   return kind .. ":" .. tostring(key)
@@ -235,11 +240,27 @@ function Deals:CollectQuick(key, itemID, minPrice, quantity, time)
   local ref, days = DB:Reference(rec)
   days = days or 0
 
+  -- how many units there are at that price is unknown: even buying all of
+  -- the listed ones must be able to reach the minimum profit
+  local listed = max(1, quantity or 1)
+
+  -- A deal a live search found gone makes room for a new one, unless the
+  -- lowest price is still the one that was just checked.
+  for _, kind in ipairs(KINDS) do
+    local existing = self.byId[dealId(kind, key)]
+    if existing and existing.state == "gone" then
+      if existing.gonePrice == minPrice then return end
+      remove(self, existing.id)
+    end
+  end
+
   if not self.byId[dealId("flip", key)] and ref then
     local ceiling = ref * keep / (1 + settings.minROI / 100)
     local profit = floor(ref * keep) - minPrice
+    -- the supply behind the price is unknown too, so the confidence filter
+    -- waits for the live search (Deals:ApplyLive)
     local conf = Deals.Confidence(days, 0)
-    if minPrice <= ceiling and profit >= 1 and conf >= settings.minConfidence
+    if minPrice <= ceiling and profit * listed >= settings.minProfit
       and (settings.maxSpend == 0 or minPrice <= settings.maxSpend) then
       put(self, "flip", key, itemID, {
         units = 1, cost = minPrice, sell = ref, profit = profit, roi = profit / minPrice * 100,
@@ -250,7 +271,7 @@ function Deals:CollectQuick(key, itemID, minPrice, quantity, time)
 
   if not self.byId[dealId("vendor", key)] and minPrice < VENDOR_LOOKUP_LIMIT then
     local price = DB:VendorPrice(itemID)
-    if price and minPrice < price and DB:VendorAccepts(itemID) then
+    if price and minPrice < price and (price - minPrice) * listed >= settings.minProfit and DB:VendorAccepts(itemID) then
       local profit = price - minPrice
       put(self, "vendor", key, itemID, {
         units = 1, cost = minPrice, sell = price, profit = profit, roi = profit / minPrice * 100,
@@ -262,7 +283,13 @@ end
 
 -- Re-evaluate a deal against the rows of a live search.
 -- returns true while the deal still stands
-function Deals:ApplyLive(deal, result)
+function Deals:ApplyLive(deal, result, isSibling)
+  -- an item can be a flip and a vendor deal at once: the same listing
+  -- answers both, so the other one never shows numbers of the past
+  if not isSibling then
+    local other = self.byId[dealId(deal.kind == "flip" and "vendor" or "flip", deal.key)]
+    if other and other.state ~= "verifying" then self:ApplyLive(other, result, true) end
+  end
   local rows = {}
   local variant = Util.IsVariantKey(deal.key)
   for i = 1, #result.rows do
@@ -282,8 +309,23 @@ function Deals:ApplyLive(deal, result)
   end
   deal.live = { rows = rows, commodity = result.commodity, itemKey = result.itemKey, time = GetTime() }
   deal.commodity = result.commodity
+
+  -- the live listing is the truth: later re-evaluations (settings changes)
+  -- must not bring back what a scan saw minutes ago
+  local kept, total = {}, 0
+  for i = 1, #levels do
+    total = total + levels[i].q
+    if i <= Deals.SNAPSHOT_LEVELS then kept[i] = levels[i] end
+  end
+  if total > 0 then
+    self.snapshot[deal.key] = { itemID = deal.itemID, total = total, levels = kept, link = deal.link }
+  else
+    self.snapshot[deal.key] = nil
+  end
+
   if not evaluated then
     deal.state = "gone"
+    deal.gonePrice = levels[1] and levels[1].p or 0
     deal.profit, deal.units, deal.cost = 0, 0, 0
     return false
   end
@@ -328,6 +370,8 @@ function Deals:Rebuild()
     if self.rebuildAgain then
       self.rebuildAgain = false
       self:Rebuild()
+    elseif ns.Buy then
+      ns.Buy:VerifyTop(25)
     end
   end, function()
     self.rebuilding = false
