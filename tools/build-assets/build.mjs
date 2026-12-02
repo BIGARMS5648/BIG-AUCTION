@@ -124,6 +124,9 @@ const ICONS = [
   'circle-help', 'arrow-down', 'arrow-up', 'badge-dollar-sign', 'landmark',
   'box', 'chart-line', 'list-filter', 'loader-circle', 'eye', 'ban',
   'circle-check', 'pin',
+  // pages and alerts added with the market, crafting, auctions and farming pages
+  'hammer', 'mail', 'bell', 'bell-ring', 'pickaxe', 'star', 'tags', 'trending-down',
+  'play', 'pause', 'rotate-ccw', 'timer', 'map-pin', 'inbox', 'flame',
 ];
 
 const ICON_SIZE = 64;

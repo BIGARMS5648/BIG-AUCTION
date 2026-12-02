@@ -142,6 +142,46 @@ local function updatePrompt()
 end
 
 ns:Listen("MERCHANT_STATE", updatePrompt)
+
+----------------------------------------------------------------------------
+-- mailbox: collect every auction house mail in one go
+
+local mailButton
+
+local function updateMail()
+  local Mail = ns.Mail
+  if not ns.settings.mailButton or not Mail.open or not MailFrame or not MailFrame:IsShown() then
+    if mailButton then mailButton:Hide() end
+    return
+  end
+  if not mailButton then
+    mailButton = W.Button(MailFrame, {
+      text = "", icon = "inbox", style = "primary", width = 240, height = 30,
+      tooltip = L.MAIL_BUTTON_TIP_TITLE, tooltipBody = L.MAIL_BUTTON_TIP,
+      onClick = function()
+        if Mail.collecting then Mail:Stop() else Mail:Collect() end
+      end,
+    })
+    mailButton:SetPoint("BOTTOMLEFT", MailFrame, "TOPLEFT", 4, 4)
+    mailButton:SetFrameStrata("HIGH")
+  end
+  local count, gold = Mail:Count()
+  if Mail.collecting then
+    mailButton:SetLabel(L.MAIL_COLLECTING:format(Mail.taken or 0))
+    mailButton:SetStyle("secondary")
+    mailButton:SetOn(true)
+  else
+    mailButton:SetLabel(L.MAIL_BUTTON:format(count, Util.MoneyPlain(gold)))
+    mailButton:SetStyle("primary")
+    mailButton:SetOn(count > 0)
+  end
+  mailButton:Show()
+end
+
+ns:Listen("MAIL_STATE", updateMail)
+ns:Listen("SETTINGS_CHANGED", function(key)
+  if key == nil or key == "mailButton" then updateMail() end
+end)
 ns:Listen("LEDGER_UPDATED", function()
   if ns.Sell.merchantOpen then updatePrompt() end
 end)

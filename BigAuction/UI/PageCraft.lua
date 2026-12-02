@@ -1,0 +1,187 @@
+-- BIG AUCTION - crafting profit: reagent cost against what the product sells for.
+local _, ns = ...
+
+local L = ns.L
+local T = ns.Theme
+local c = T.c
+local W = ns.Widgets
+local Util, Craft = ns.Util, ns.Craft
+
+local PAD = 18
+
+local page = { id = "craft", title = L.PAGE_CRAFT, icon = "hammer" }
+local ui = {}
+page.ui = ui
+local profession
+local profitableOnly = false
+
+local names = {}
+local function itemName(itemID)
+  local cached = names[itemID]
+  if cached then return cached[1], cached[2] end
+  local name, _, quality = Util.ItemInfo(itemID)
+  if name then names[itemID] = { name, quality } end
+  return name or ("#" .. itemID), quality
+end
+
+local function buildTabs(container, list)
+  if ui.tabs then ui.tabs:Hide() end
+  if #list == 0 then
+    ui.tabs = nil
+    return
+  end
+  local options = {}
+  for _, name in ipairs(list) do options[#options + 1] = { name, name } end
+  ui.tabs = W.Segment(container, options, function(value)
+    profession = value
+    page.refresh()
+  end)
+  ui.tabs:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
+  ui.tabsFor = table.concat(list, "|")
+end
+
+local function refresh()
+  if not ui.table or not ns.Main:IsShown("craft") then return end
+  local list = Craft:Professions()
+  local signature = table.concat(list, "|")
+  if ui.tabsFor ~= signature then buildTabs(ui.container, list) end
+  local known = false
+  for _, name in ipairs(list) do
+    if name == profession then known = true end
+  end
+  if not known then profession = list[1] end
+  if ui.tabs and profession then ui.tabs:Select(profession) end
+
+  local rows, recorded = {}, nil
+  if profession then
+    local all
+    all, recorded = Craft:List(profession)
+    for _, r in ipairs(all) do
+      if not profitableOnly or (r.profit and r.profit > 0) then rows[#rows + 1] = r end
+    end
+  end
+  ui.table:SetData(rows)
+  ui.table:SetEmptyText(#list == 0 and L.EMPTY_CRAFT or L.EMPTY_CRAFT_FILTER)
+  ui.recorded:SetText(recorded and L.CRAFT_RECORDED:format(Util.Ago(recorded)) or "")
+  ui.profitable:SetSelected(profitableOnly)
+end
+page.refresh = refresh
+local refreshSoon = Util.Debouncer(0.2, refresh)
+
+local function showRecipe(row, r)
+  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+  local name = itemName(r.output)
+  GameTooltip:SetText(name, 1, 1, 1)
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(L.CRAFT_REAGENTS, c.gold[1], c.gold[2], c.gold[3])
+  for _, reagent in ipairs(r.reagents) do
+    local unit, source = Craft.ReagentCost(reagent.itemID)
+    local label = ("%s x%d"):format(itemName(reagent.itemID), reagent.quantity)
+    local right
+    if unit then
+      right = Util.Money(unit * reagent.quantity, true)
+      if source == "vendor" then right = right .. " " .. T.Colorize(L.CRAFT_FROM_VENDOR, c.mute) end
+    else
+      right = T.Colorize(L.CRAFT_NO_PRICE, c.red)
+    end
+    GameTooltip:AddDoubleLine(label, right, c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+  end
+  GameTooltip:AddLine(" ")
+  if r.quantity ~= 1 then
+    GameTooltip:AddDoubleLine(L.CRAFT_MAKES, ("%g"):format(r.quantity), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+  end
+  GameTooltip:Show()
+end
+
+function page.build(container)
+  ui.container = container
+
+  ui.profitable = W.Chip(container, L.CRAFT_PROFITABLE_ONLY, function()
+    profitableOnly = not profitableOnly
+    refresh()
+  end)
+  ui.profitable:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
+  ui.recorded = W.Text(container, 11, "regular", c.mute, "RIGHT")
+  ui.recorded:SetPoint("RIGHT", ui.profitable, "LEFT", -12, 0)
+
+  local hint = W.Text(container, 11, "regular", c.mute)
+  hint:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD - 4)
+  hint:SetPoint("RIGHT", container, "RIGHT", -PAD, 0)
+  hint:SetText(L.CRAFT_HINT)
+
+  ui.table = W.Table(container, {
+    {
+      key = "name", title = L.COL_RECIPE, flex = true,
+      sort = function(r) return (itemName(r.output)) end,
+      create = function(row) return W.ItemCell(row, true) end,
+      place = W.PlaceItemCell,
+      update = function(cell, r)
+        local name, quality = itemName(r.output)
+        cell.icon:SetTexture(Util.ItemIcon(r.output))
+        cell.name:SetText(r.quantity ~= 1 and ("%s x%g"):format(name, r.quantity) or name)
+        cell.name:SetTextColor(Util.QualityColor(quality))
+        if r.missing > 0 then
+          cell.sub:SetText(T.Colorize(L.CRAFT_MISSING:format(r.missing), c.amber))
+        else
+          cell.sub:SetText(L.CRAFT_REAGENT_COUNT:format(#r.reagents))
+        end
+      end,
+    },
+    {
+      key = "cost", title = L.COL_REAGENT_COST, width = 110, align = "RIGHT",
+      sort = function(r) return r.cost end,
+      text = function(r)
+        if r.missing > 0 then return Util.Money(r.cost) .. "+", c.amber[1], c.amber[2], c.amber[3] end
+        return Util.Money(r.cost)
+      end,
+    },
+    {
+      key = "revenue", title = L.COL_REVENUE, width = 110, align = "RIGHT", tip = L.TIP_REVENUE,
+      sort = function(r) return r.revenue or 0 end,
+      text = function(r)
+        if not r.revenue then return L.CRAFT_NO_PRICE, c.mute[1], c.mute[2], c.mute[3] end
+        return Util.Money(r.revenue)
+      end,
+    },
+    {
+      key = "profit", title = L.COL_PROFIT, width = 106, align = "RIGHT", weight = "semibold",
+      sort = function(r) return r.profit or -math.huge end,
+      text = function(r)
+        if not r.profit then return "-", c.mute[1], c.mute[2], c.mute[3] end
+        local color = r.profit >= 0 and c.green or c.red
+        return Util.Money(r.profit), color[1], color[2], color[3]
+      end,
+    },
+    {
+      key = "roi", title = L.COL_ROI, width = 70, align = "RIGHT",
+      sort = function(r) return r.roi or -math.huge end,
+      text = function(r)
+        if not r.roi then return "-", c.mute[1], c.mute[2], c.mute[3] end
+        return (r.roi >= 0 and "+" or "") .. Util.Percent(r.roi), c.dim[1], c.dim[2], c.dim[3]
+      end,
+    },
+    {
+      key = "speed", title = L.COL_SPEED, width = 84, align = "RIGHT", tip = L.TIP_SPEED,
+      sort = function(r) return r.perDay or -1 end,
+      text = function(r)
+        if not r.perDay then return "-", c.mute[1], c.mute[2], c.mute[3] end
+        return L.SPEED_PER_DAY:format(Util.Comma(math.floor(r.perDay + 0.5))), c.dim[1], c.dim[2], c.dim[3]
+      end,
+    },
+  }, {
+    rowHeight = 44,
+    sortKey = "profit",
+    empty = L.EMPTY_CRAFT,
+    onEnter = showRecipe,
+    onLeave = function() GameTooltip:Hide() end,
+    onClick = function() return true end,
+  })
+  ui.table:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD - 40)
+  ui.table:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD + 20)
+end
+
+ns.Main:RegisterPage(page)
+
+ns:Listen("CRAFT_UPDATED", refreshSoon)
+ns:Listen("SCAN_DONE", refreshSoon)
+ns:Listen("ITEM_INFO", refreshSoon)

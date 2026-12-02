@@ -690,6 +690,7 @@ function M.addAuction(itemID, count, unitPrice, options)
   local item = M.items[itemID]
   local auction = {
     id = nextAuctionID, itemID = itemID, count = count, buyout = unitPrice * count, unit = unitPrice,
+    band = options.band or 3, -- AuctionHouseTimeLeftBand: 0 short .. 3 very long
     owner = options.owner, bonus = options.bonus, itemLevel = options.itemLevel or (item and item.itemLevel) or 0,
     -- every suffix is listed under its own auction house key
     suffix = options.bonus and (tonumber(options.bonus) % 1000 + 1) or 0,
@@ -765,6 +766,18 @@ function AH.GetReplicateItemInfo(index)
   local item = M.items[auction.itemID] or {}
   return item.name, 134400, auction.count, item.quality or 1, true, 1, nil, 0, 0, auction.buyout, 0, nil, nil,
     auction.owner, nil, 0, auction.itemID, item.cached
+end
+
+function AH.GetReplicateItemTimeLeft(index)
+  local auction = M.replicate and M.replicate[index + 1]
+  return auction and auction.band or 3
+end
+
+local BANDS = { [0] = { 0, 1800 }, [1] = { 1800, 7200 }, [2] = { 7200, 43200 }, [3] = { 43200, 172800 } }
+function AH.GetTimeLeftBandInfo(band)
+  local b = BANDS[band]
+  assert(b, "GetTimeLeftBandInfo: band 0..3 expected")
+  return b[1], b[2]
 end
 
 function AH.GetReplicateItemLink(index)
@@ -1064,9 +1077,10 @@ local function post(location, duration, quantity, unit)
   local itemID = slot.itemID
   later(0.1, function()
     takeFromBags(itemID, quantity)
-    local auction = M.addAuction(itemID, quantity, unit, { owner = "Me" })
+    local auction = M.addAuction(itemID, quantity, unit, { owner = "Me", bonus = slot.bonus })
     M.owned[#M.owned + 1] = {
       auctionID = auction.id, itemKey = auctionKey(auction), status = 0, quantity = quantity, buyoutAmount = unit,
+      itemLink = auction.link or M.itemLink(itemID), timeLeftSeconds = 86400,
     }
     M.posted = (M.posted or 0) + 1
     M.fireEvent("BAG_UPDATE_DELAYED")
@@ -1087,7 +1101,42 @@ function AH.PostCommodity(location, duration, quantity, unitPrice)
 end
 function AH.ConfirmPostItem() requireHardware("C_AuctionHouse.ConfirmPostItem") end
 function AH.ConfirmPostCommodity() requireHardware("C_AuctionHouse.ConfirmPostCommodity") end
-function AH.CancelAuction() requireHardware("C_AuctionHouse.CancelAuction") end
+function AH.CanCancelAuction(auctionID)
+  for _, owned in ipairs(M.owned) do
+    if owned.auctionID == auctionID then return owned.status == 0 end
+  end
+  return false
+end
+function AH.GetCancelCost(auctionID) return 0 end
+function AH.CancelAuction(auctionID)
+  requireHardware("C_AuctionHouse.CancelAuction")
+  requireOpen("CancelAuction")
+  later(0.1, function()
+    for i, owned in ipairs(M.owned) do
+      if owned.auctionID == auctionID then
+        table.remove(M.owned, i)
+        break
+      end
+    end
+    for i, auction in ipairs(M.auctions) do
+      if auction.id == auctionID then
+        table.remove(M.auctions, i)
+        M.addMail({ subject = "Auction cancelled: " .. M.items[auction.itemID].name, items = { { itemID = auction.itemID, count = auction.count } } })
+        break
+      end
+    end
+    M.cancelled = (M.cancelled or 0) + 1
+    M.fireEvent("AUCTION_CANCELED", auctionID)
+  end)
+end
+function AH.GetAuctionInfoByID(auctionID)
+  for _, auction in ipairs(M.auctions) do
+    if auction.id == auctionID then
+      return { itemKey = auctionKey(auction), itemLink = auction.link or M.itemLink(auction.itemID, auction.bonus), buyoutAmount = auction.buyout }
+    end
+  end
+  return nil
+end
 
 function AH.QueryOwnedAuctions(sorts)
   requireOpen("QueryOwnedAuctions")
@@ -1103,21 +1152,142 @@ end
 function AH.HasFullOwnedAuctionResults() return true end
 
 -- someone buys one of our auctions
-function M.sellOwned(auctionID)
+function M.sellOwned(auctionID, withMail)
   for _, owned in ipairs(M.owned) do
-    if owned.auctionID == auctionID then owned.status = 1 end
+    if owned.auctionID == auctionID then
+      owned.status = 1
+      if withMail then
+        local name = owned.itemLink and owned.itemLink:match("|h%[(.-)%]|h") or M.items[owned.itemKey.itemID].name
+        local price = owned.buyoutAmount * owned.quantity
+        local cut = math.floor(price * 0.05)
+        M.addMail({
+          subject = "Auction successful: " .. name, money = price - cut,
+          invoice = { type = "seller", itemName = name, buyout = price, consignment = cut, count = owned.quantity },
+        })
+      end
+    end
   end
   for i, auction in ipairs(M.auctions) do
     if auction.id == auctionID then table.remove(M.auctions, i) break end
   end
 end
 
+----------------------------------------------------------------------------
+-- mailbox
+
+M.inbox = {}
+M.mailPending = false
+
+-- mail: { sender, subject, money, cod, items = { { itemID, count } }, invoice = { type, itemName, buyout, consignment, count }, isGM }
+function M.addMail(mail)
+  mail.sender = mail.sender or "Auction House"
+  mail.money = mail.money or 0
+  mail.items = mail.items or {}
+  M.inbox[#M.inbox + 1] = mail
+  return mail
+end
+
+local function freeSlot()
+  for bag = 0, 4 do
+    for slot = 1, M.bagSize do
+      if not M.bags[bag][slot] then return bag, slot end
+    end
+  end
+  return nil
+end
+
+local function mailDone(index)
+  local mail = M.inbox[index]
+  if mail and mail.money == 0 and #mail.items == 0 and mail.sender == "Auction House" then
+    table.remove(M.inbox, index)
+  end
+  M.mailPending = false
+  M.fireEvent("MAIL_INBOX_UPDATE")
+end
+
+M.mailAPI = {
+  GetInboxNumItems = function() return #M.inbox, #M.inbox end,
+  GetInboxHeaderInfo = function(index)
+    local mail = M.inbox[index]
+    if not mail then return nil end
+    return nil, nil, mail.sender, mail.subject, mail.money, mail.cod or 0, 30, #mail.items, false, false, false, true, mail.isGM or false
+  end,
+  GetInboxInvoiceInfo = function(index)
+    local invoice = M.inbox[index] and M.inbox[index].invoice
+    if not invoice then return nil end
+    return invoice.type, invoice.itemName, "Buyer", 0, invoice.buyout, 0, invoice.consignment, 0, 0, 0, invoice.count, false
+  end,
+  HasInboxItem = function(index, attachment)
+    local mail = M.inbox[index]
+    return mail ~= nil and mail.items[attachment] ~= nil
+  end,
+  TakeInboxItem = function(index, attachment)
+    assert(not M.mailPending, "TakeInboxItem while another mail command is pending")
+    local mail = M.inbox[index]
+    assert(mail and mail.items[attachment], "TakeInboxItem: no such attachment")
+    M.mailPending = true
+    later(0.1, function()
+      local item = table.remove(mail.items, attachment)
+      local bag, slot = freeSlot()
+      assert(bag, "mock: no free bag slot")
+      M.bags[bag][slot] = { itemID = item.itemID, count = item.count }
+      M.mailTaken = (M.mailTaken or 0) + 1
+      mailDone(index)
+      M.fireEvent("BAG_UPDATE_DELAYED")
+    end)
+  end,
+  TakeInboxMoney = function(index)
+    assert(not M.mailPending, "TakeInboxMoney while another mail command is pending")
+    local mail = M.inbox[index]
+    assert(mail and mail.money > 0, "TakeInboxMoney: no money")
+    M.mailPending = true
+    later(0.1, function()
+      M.money = M.money + mail.money
+      mail.money = 0
+      M.fireEvent("PLAYER_MONEY")
+      mailDone(index)
+    end)
+  end,
+}
+
+function M.openMail()
+  MailFrame:Show()
+  M.fireEvent("MAIL_SHOW")
+  M.fireEvent("MAIL_INBOX_UPDATE")
+end
+function M.closeMail()
+  MailFrame:Hide()
+  M.fireEvent("MAIL_CLOSED")
+end
+
+----------------------------------------------------------------------------
+-- professions, merchants, loot
+
+M.profession = nil -- { name, recipes = { [recipeID] = { output, min, max, learned, reagents = { { itemID, quantity } } } } }
+M.merchant = {} -- { { itemID, price, stack, available } }
+M.mapID = 1429
+M.maps = { [1429] = "Elwynn Forest", [1436] = "Westfall" }
+
+function M.loot(link, quantity, guid)
+  local text = quantity and quantity > 1 and ("You receive loot: %sx%d."):format(link, quantity) or ("You receive loot: %s."):format(link)
+  M.fireEvent("CHAT_MSG_LOOT", text, "Me", "", "", "Me", "", 0, 0, "", 0, 1, guid or "Player-1-0001")
+end
+
+function M.lootMoney(copper)
+  M.fireEvent("LOOT_OPENED")
+  M.money = M.money + copper
+  M.fireEvent("PLAYER_MONEY")
+  M.fireEvent("LOOT_CLOSED")
+end
+
 function M.openAuctionHouse()
   M.ahOpen = true
+  if AuctionHouseFrame then AuctionHouseFrame:Show() end
   M.fireEvent("AUCTION_HOUSE_SHOW")
 end
 function M.closeAuctionHouse()
   M.ahOpen = false
+  if AuctionHouseFrame then AuctionHouseFrame:Hide() end
   M.fireEvent("AUCTION_HOUSE_CLOSED")
 end
 
@@ -1246,7 +1416,8 @@ function M.install()
       local def = itemID and M.items[itemID]
       if not def or not def.cached then return nil end
       local link = type(item) == "string" and item or M.itemLink(itemID)
-      return def.name, link, def.quality or 1, 1, 1, "Type", "Sub", def.stack or 1, "", 134400, def.sellPrice or 0, def.classID or 15, 0
+      return def.name, link, def.quality or 1, 1, 1, "Type", "Sub", def.stack or 1, "", 134400, def.sellPrice or 0, def.classID or 15, 0,
+        def.bindType or 0
     end,
     GetItemInfoInstant = function(item)
       local itemID = type(item) == "number" and item or tonumber(tostring(item):match("item:(%d+)"))
@@ -1274,6 +1445,15 @@ function M.install()
 
   G.C_Container = strictNamespace("C_Container", {
     GetContainerNumSlots = function(bag) return M.bags[bag] and M.bagSize or 0 end,
+    CalculateTotalNumberOfFreeBagSlots = function()
+      local free = 0
+      for bag = 0, 4 do
+        for slot = 1, M.bagSize do
+          if not M.bags[bag][slot] then free = free + 1 end
+        end
+      end
+      return free
+    end,
     GetContainerItemInfo = function(bag, slot)
       local entry = M.bags[bag] and M.bags[bag][slot]
       if not entry then return nil end
@@ -1305,6 +1485,124 @@ function M.install()
   })
 
   G.C_AuctionHouse = strictNamespace("C_AuctionHouse", AH)
+
+  -- documented globals for units
+  global("UnitGUID", function(unit) return unit == "player" and "Player-1-0001" or nil end)
+  global("UnitName", function(unit) return unit == "player" and "Me" or nil end)
+  global("UnitFullName", function(unit) return unit == "player" and "Me" or nil, "Forever" end)
+  global("Ambiguate", function(name) return (name:gsub("%-.*$", "")) end)
+
+  -- Not in the generated documentation, but called by Blizzard's own UI code
+  -- that the Forever client loads (checked against the "forever" branch of
+  -- the interface export): MailFrame.lua, MerchantFrame.lua, and
+  -- hooksecurefunc everywhere.
+  for name, fn in pairs(M.mailAPI) do G[name] = fn end
+  G.GetMerchantNumItems = function() return #M.merchant end
+  G.GetMerchantItemID = function(index) return M.merchant[index] and M.merchant[index].itemID end
+  G.hooksecurefunc = function(target, name, hook)
+    if type(target) == "string" then target, name, hook = G, target, name end
+    local original = rawget(target, name)
+    assert(type(original) == "function", "hooksecurefunc: no function " .. tostring(name))
+    rawset(target, name, function(...)
+      local results = { original(...) }
+      hook(...)
+      return unpack(results)
+    end)
+  end
+
+  local undocumented = { C_TradeSkillUI = { GetFilteredRecipeIDs = true } }
+  local function namespace(name, implemented)
+    local extra = {}
+    for fn in pairs(undocumented[name] or {}) do
+      extra[fn] = implemented[fn]
+      implemented[fn] = nil
+    end
+    local ns = strictNamespace(name, implemented)
+    for fn, impl in pairs(extra) do rawset(ns, fn, impl) end
+    return ns
+  end
+
+  G.C_Mail = namespace("C_Mail", {
+    IsCommandPending = function() return M.mailPending end,
+    HasInboxMoney = function(index) return M.inbox[index] ~= nil and M.inbox[index].money > 0 end,
+  })
+
+  G.C_Map = namespace("C_Map", {
+    GetBestMapForUnit = function(unit) return unit == "player" and M.mapID or nil end,
+    GetMapInfo = function(mapID) return M.maps[mapID] and { mapID = mapID, name = M.maps[mapID] } or nil end,
+  })
+
+  G.C_MerchantFrame = namespace("C_MerchantFrame", {
+    GetItemInfo = function(index)
+      local item = M.merchant[index]
+      if not item then return nil end
+      return {
+        name = M.items[item.itemID] and M.items[item.itemID].name, texture = 134400, price = item.price,
+        stackCount = item.stack or 1, numAvailable = item.available or -1, isPurchasable = true, isUsable = true,
+        hasExtendedCost = item.extended or false,
+      }
+    end,
+  })
+
+  G.C_TradeSkillUI = namespace("C_TradeSkillUI", {
+    GetBaseProfessionInfo = function()
+      return M.profession and { professionID = 1, professionName = M.profession.name, skillLevel = 150, maxSkillLevel = 300 } or nil
+    end,
+    IsNPCCrafting = function() return false end,
+    GetFilteredRecipeIDs = function()
+      local ids = {}
+      for id in pairs(M.profession and M.profession.recipes or {}) do ids[#ids + 1] = id end
+      table.sort(ids)
+      return ids
+    end,
+    GetRecipeInfo = function(recipeID)
+      local recipe = M.profession and M.profession.recipes[recipeID]
+      if not recipe then return nil end
+      return { recipeID = recipeID, name = "Recipe " .. recipeID, learned = recipe.learned ~= false }
+    end,
+    GetRecipeSchematic = function(recipeID, isRecraft)
+      assert(type(recipeID) == "number" and type(isRecraft) == "boolean", "GetRecipeSchematic: recipeID and isRecraft expected")
+      local recipe = M.profession.recipes[recipeID]
+      local slots = {}
+      for i, r in ipairs(recipe.reagents) do
+        slots[i] = { reagents = { { itemID = r[1] } }, quantityRequired = r[2], required = true, reagentType = 1, slotIndex = i }
+      end
+      -- an optional reagent the cost must ignore
+      slots[#slots + 1] = { reagents = { { itemID = 99999 } }, quantityRequired = 1, required = false, reagentType = 0 }
+      return {
+        recipeID = recipeID, icon = 0, name = "Recipe " .. recipeID, quantityMin = recipe.min or 1, quantityMax = recipe.max or recipe.min or 1,
+        outputItemID = recipe.output, reagentSlotSchematics = slots, isRecraft = false, hasCraftingOperationInfo = false,
+      }
+    end,
+    GetRecipeOutputItemData = function(recipeID)
+      local recipe = M.profession and M.profession.recipes[recipeID]
+      return recipe and { itemID = recipe.output, icon = 0 } or nil
+    end,
+  })
+
+  -- Blizzard frames the addon attaches to
+  G.MailFrame = M.CreateFrame("Frame", "MailFrame", G.UIParent)
+  G.MailFrame:Hide()
+  G.MailFrame:SetSize(384, 512)
+  G.MailFrame:SetPoint("TOPLEFT", G.UIParent, "TOPLEFT", 16, -116)
+  local ahFrame = M.CreateFrame("Frame", "AuctionHouseFrame", G.UIParent)
+  ahFrame:Hide()
+  ahFrame:SetSize(800, 538)
+  ahFrame:SetPoint("TOPLEFT", G.UIParent, "TOPLEFT", 16, -116)
+  M.blizzardBuys = {}
+  rawset(ahFrame, "StartItemBuyout", function(self, auctionID, buyout) M.blizzardBuys[#M.blizzardBuys + 1] = { auctionID, buyout } end)
+  rawset(ahFrame, "StartItemBid", function(self, auctionID, bid) M.blizzardBuys[#M.blizzardBuys + 1] = { auctionID, bid } end)
+  rawset(ahFrame, "StartCommoditiesPurchase", function(self, itemID, quantity, unitPrice, totalPrice)
+    M.blizzardBuys[#M.blizzardBuys + 1] = { itemID, quantity, unitPrice }
+  end)
+
+  -- global strings the addon matches against
+  G.LOOT_ITEM_CREATED_SELF = "You create: %s."
+  G.AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  G.AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled: %s"
+  G.AUCTION_WON_MAIL_SUBJECT = "Auction won: %s"
+  G.AUCTION_SOLD_MAIL_SUBJECT = "Auction successful: %s"
+  G.AUCTION_OUTBID_MAIL_SUBJECT = "Outbid on %s"
 
   G.ItemLocation = {
     CreateFromBagAndSlot = function(_, bag, slot) return { bagID = bag, slotIndex = slot } end,

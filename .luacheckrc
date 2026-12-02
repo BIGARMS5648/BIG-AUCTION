@@ -24,4 +24,8 @@ read_globals = {
   "GetTime", "GetServerTime", "GetMoney", "GetLocale", "GetCursorPosition", "GetRealmName", "GetNormalizedRealmName",
   "GetCurrentRegionName", "UnitFactionGroup", "IsShiftKeyDown", "IsControlKeyDown", "debugprofilestop", "geterrorhandler",
   "tinsert",
+  -- added with the market, crafting, auctions, mail and farming features
+  "C_TradeSkillUI", "C_MerchantFrame", "C_Map", "C_Mail", "UnitFullName", "UnitName", "UnitGUID", "Ambiguate",
+  "GetMerchantNumItems", "GetMerchantItemID", "hooksecurefunc", "MailFrame",
+  "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "HasInboxItem", "TakeInboxItem", "TakeInboxMoney",
 }

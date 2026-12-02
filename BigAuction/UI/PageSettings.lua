@@ -155,20 +155,41 @@ end
 function page.build(container)
   local gap = 28
   local each = (ns.Main.CONTENT_WIDTH - PAD * 2 - gap) / 2
-  local left = CreateFrame("Frame", nil, container)
-  left:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
-  left:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", PAD, PAD)
-  left:SetWidth(each)
-  left.y = 0
-  local right = CreateFrame("Frame", nil, container)
-  right:SetPoint("TOPRIGHT", container, "TOPRIGHT", -PAD, -PAD)
-  right:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, PAD)
-  right:SetWidth(each)
-  right.y = 0
+  local TOP = PAD + 26 + 18 -- below the tabs
+
+  local tabs, panes = {}, {}
+  local function pane(id)
+    local frame = CreateFrame("Frame", nil, container)
+    frame:SetAllPoints()
+    local left = CreateFrame("Frame", nil, frame)
+    left:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -TOP)
+    left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PAD, PAD)
+    left:SetWidth(each)
+    left.y = 0
+    local right = CreateFrame("Frame", nil, frame)
+    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -TOP)
+    right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD, PAD)
+    right:SetWidth(each)
+    right.y = 0
+    panes[id] = frame
+    return left, right
+  end
+  local function show(id)
+    for key, frame in pairs(panes) do frame:SetShown(key == id) end
+    tabs:Select(id)
+    ns.db.ui.settingsTab = id
+  end
+  tabs = W.Segment(container, {
+    { "deals", L.SET_TAB_DEALS },
+    { "auto", L.SET_TAB_AUTO },
+    { "look", L.SET_TAB_LOOK },
+  }, show)
+  tabs:SetPoint("TOPLEFT", container, "TOPLEFT", PAD, -PAD)
 
   local percent = function(value) return ("%d%%"):format(value) end
 
-  -- left column: what counts as a deal -------------------------------------------
+  -- deal conditions ---------------------------------------------------------------
+  local left, right = pane("deals")
   section(left, L.SEC_DEALS)
   numberRow(left, "minProfit", L.SET_MIN_PROFIT, L.SET_MIN_PROFIT_DESC, "g", 10000, 0, 100000)
   sliderRow(left, "minROI", L.SET_MIN_ROI, L.SET_MIN_ROI_DESC, 5, 200, 5, percent)
@@ -179,48 +200,42 @@ function page.build(container)
   })
   numberRow(left, "undercut", L.SET_UNDERCUT, L.SET_UNDERCUT_DESC, "c", 1, 0, 100000)
 
-  left.y = left.y + 16
-  section(left, L.SEC_DATA)
-  local data = row(left, L.SET_DATA, L.SET_DATA_DESC)
-  local wipe = confirmButton(data, L.BTN_WIPE_PRICES, function()
-    ns.DB:Wipe()
-    ns.Deals:Clear()
-    ns:Print(L.MSG_PRICES_WIPED)
-  end)
-  attach(data, wipe)
-  local ignored = row(left, L.SET_IGNORED, L.SET_IGNORED_DESC)
-  local unignore = confirmButton(ignored, L.BTN_CLEAR_IGNORED, function()
-    ns.db.ignored = {}
-    ns.Deals:Rebuild()
-    ns:Print(L.MSG_IGNORED_CLEARED)
-  end)
-  attach(ignored, unignore)
-  local defaults = row(left, L.SET_DEFAULTS, L.SET_DEFAULTS_DESC)
-  local restore = confirmButton(defaults, L.BTN_DEFAULTS, function()
-    ns:ResetSettings()
-    refresh()
-  end)
-  attach(defaults, restore)
+  section(right, L.SEC_DEMAND)
+  switchRow(right, "hideSlow", L.SET_HIDE_SLOW, L.SET_HIDE_SLOW_DESC)
+  right.y = right.y + 16
+  section(right, L.SEC_GUARD)
+  switchRow(right, "overpayWarn", L.SET_GUARD, L.SET_GUARD_DESC)
+  sliderRow(right, "overpayRatio", L.SET_GUARD_RATIO, L.SET_GUARD_RATIO_DESC, 150, 500, 25, percent)
 
-  -- right column: automation and look ---------------------------------------------
-  section(right, L.SEC_AUTO)
-  switchRow(right, "autoOpen", L.SET_AUTO_OPEN, L.SET_AUTO_OPEN_DESC)
-  switchRow(right, "autoFullScan", L.SET_AUTO_FULL, L.SET_AUTO_FULL_DESC)
-  switchRow(right, "autoQuickScan", L.SET_AUTO_QUICK, L.SET_AUTO_QUICK_DESC)
-  switchRow(right, "autoVerify", L.SET_AUTO_VERIFY, L.SET_AUTO_VERIFY_DESC)
-  segmentRow(right, "liveInterval", L.SET_LIVE, L.SET_LIVE_DESC, {
+  -- automation and alerts -----------------------------------------------------------
+  left, right = pane("auto")
+  section(left, L.SEC_AUTO)
+  switchRow(left, "autoOpen", L.SET_AUTO_OPEN, L.SET_AUTO_OPEN_DESC)
+  switchRow(left, "autoFullScan", L.SET_AUTO_FULL, L.SET_AUTO_FULL_DESC)
+  switchRow(left, "autoQuickScan", L.SET_AUTO_QUICK, L.SET_AUTO_QUICK_DESC)
+  switchRow(left, "autoVerify", L.SET_AUTO_VERIFY, L.SET_AUTO_VERIFY_DESC)
+  segmentRow(left, "liveInterval", L.SET_LIVE, L.SET_LIVE_DESC, {
     { 0, L.OFF }, { 60, L.MINUTES:format(1) }, { 120, L.MINUTES:format(2) }, { 300, L.MINUTES:format(5) },
   })
 
-  right.y = right.y + 16
-  section(right, L.SEC_LOOK)
-  switchRow(right, "tooltip", L.SET_TOOLTIP, L.SET_TOOLTIP_DESC)
+  section(right, L.SEC_ALERTS)
+  switchRow(right, "watchAlerts", L.SET_WATCH_ALERTS, L.SET_WATCH_ALERTS_DESC)
+  switchRow(right, "undercutAlerts", L.SET_UNDERCUT_ALERTS, L.SET_UNDERCUT_ALERTS_DESC)
   switchRow(right, "sound", L.SET_SOUND, L.SET_SOUND_DESC)
-  switchRow(right, "customFont", L.SET_FONT, L.SET_FONT_DESC)
-  sliderRow(right, "scale", L.SET_SCALE, L.SET_SCALE_DESC, 0.8, 1.3, 0.05, function(value)
+  right.y = right.y + 16
+  section(right, L.SEC_EXTRA)
+  switchRow(right, "mailButton", L.SET_MAIL, L.SET_MAIL_DESC)
+  switchRow(right, "farmAuto", L.SET_FARM_AUTO, L.SET_FARM_AUTO_DESC)
+
+  -- display and data ---------------------------------------------------------------
+  left, right = pane("look")
+  section(left, L.SEC_LOOK)
+  switchRow(left, "tooltip", L.SET_TOOLTIP, L.SET_TOOLTIP_DESC)
+  switchRow(left, "customFont", L.SET_FONT, L.SET_FONT_DESC)
+  sliderRow(left, "scale", L.SET_SCALE, L.SET_SCALE_DESC, 0.8, 1.3, 0.05, function(value)
     return ("%d%%"):format(value * 100 + 0.5)
   end)
-  local minimap = row(right, L.SET_MINIMAP, L.SET_MINIMAP_DESC)
+  local minimap = row(left, L.SET_MINIMAP, L.SET_MINIMAP_DESC)
   local minimapSwitch = W.Switch(minimap, function(on)
     ns.settings.minimap.show = on
     ns:Fire("SETTINGS_CHANGED", "minimap")
@@ -228,9 +243,36 @@ function page.build(container)
   attach(minimap, minimapSwitch)
   refreshers[#refreshers + 1] = function() minimapSwitch:SetValue(ns.settings.minimap.show) end
 
+  section(right, L.SEC_DATA)
+  local data = row(right, L.SET_DATA, L.SET_DATA_DESC)
+  attach(data, confirmButton(data, L.BTN_WIPE_PRICES, function()
+    ns.DB:Wipe()
+    ns.Deals:Clear()
+    ns:Print(L.MSG_PRICES_WIPED)
+  end))
+  local ignored = row(right, L.SET_IGNORED, L.SET_IGNORED_DESC)
+  attach(ignored, confirmButton(ignored, L.BTN_CLEAR_IGNORED, function()
+    ns.db.ignored = {}
+    ns.Deals:Rebuild()
+    ns:Print(L.MSG_IGNORED_CLEARED)
+  end))
+  local farm = row(right, L.SET_FARM_HISTORY, L.SET_FARM_HISTORY_DESC)
+  attach(farm, confirmButton(farm, L.BTN_CLEAR_FARM, function()
+    ns.Farm:ClearHistory()
+    ns:Print(L.MSG_FARM_CLEARED)
+  end))
+  local defaults = row(right, L.SET_DEFAULTS, L.SET_DEFAULTS_DESC)
+  attach(defaults, confirmButton(defaults, L.BTN_DEFAULTS, function()
+    ns:ResetSettings()
+    refresh()
+  end))
+
   local version = W.Text(container, 10, "regular", c.mute, "RIGHT")
   version:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -PAD, 6)
   version:SetText(ns.title .. " " .. tostring(ns.version) .. "  ·  Pretendard (OFL)  ·  Lucide (ISC)")
+
+  local saved = ns.db.ui.settingsTab
+  show(panes[saved] and saved or "deals")
 end
 
 ns.Main:RegisterPage(page)

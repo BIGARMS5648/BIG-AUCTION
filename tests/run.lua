@@ -593,25 +593,31 @@ test("settings change the deal list at once", function()
   equal((Deals:Summary()), count, "deals after restoring the minimum profit")
 
   -- switches, sliders and inputs work when used
+  -- every tab of the settings page
   local toggled = 0
-  M.walk(frame, function(object)
-    if object:IsVisible() and object.objectType == "Button" and object.knob then
-      local before = object.on
-      M.click(object)
-      check(object.on ~= before, "switch did not toggle")
-      M.click(object)
-      toggled = toggled + 1
-    elseif object:IsVisible() and object.objectType == "Slider" then
-      local low, high = object:GetMinMaxValues()
-      runScript(object, "OnValueChanged", high, true)
-      runScript(object, "OnValueChanged", low, true)
-    elseif object:IsVisible() and object.objectType == "EditBox" then
-      object:SetFocus()
-      object:SetText("3")
-      runScript(object, "OnEnterPressed")
-    end
-  end)
-  check(toggled >= 8, "switches found: " .. toggled)
+  for _, tab in ipairs({ L.SET_TAB_DEALS, L.SET_TAB_AUTO, L.SET_TAB_LOOK }) do
+    local chip = M.findButton(frame, tab)
+    check(chip, "settings tab missing: " .. tab)
+    M.click(chip)
+    M.walk(frame, function(object)
+      if object:IsVisible() and object.objectType == "Button" and object.knob then
+        local before = object.on
+        M.click(object)
+        check(object.on ~= before, "switch did not toggle")
+        M.click(object)
+        toggled = toggled + 1
+      elseif object:IsVisible() and object.objectType == "Slider" then
+        local low, high = object:GetMinMaxValues()
+        runScript(object, "OnValueChanged", high, true)
+        runScript(object, "OnValueChanged", low, true)
+      elseif object:IsVisible() and object.objectType == "EditBox" then
+        object:SetFocus()
+        object:SetText("3")
+        runScript(object, "OnEnterPressed")
+      end
+    end)
+  end
+  check(toggled >= 14, "switches found: " .. toggled)
   ns:ResetSettings()
   M.advance(3)
   equal(ns.settings.minProfit, ns.defaults.minProfit, "defaults restored")
@@ -708,6 +714,458 @@ test("holding Shift while opening skips the automatic scan", function()
   M.shift = false
   equal(M.replicateCalls, calls, "full scan although Shift was held")
   equal(M.browseQueries, browses, "quick scan although Shift was held")
+end)
+
+----------------------------------------------------------------------------
+-- 1. sales speed
+
+local Velocity, Watch, Mine, Market, Guard, Mail, Craft, Farm =
+  ns.Velocity, ns.Watch, ns.Mine, ns.Market, ns.Guard, ns.Mail, ns.Craft, ns.Farm
+
+test("Velocity: sold units between two scans", function()
+  local function sig(list)
+    local out = {}
+    for _, a in ipairs(list) do Velocity.Add(out, a[1], a[2], a[3]) end
+    return out
+  end
+  local gap = 20 * 60
+  -- two of five sold (long time left: could not have expired)
+  equal(Velocity.Sold(sig({ { 100, 1, 3 }, { 100, 1, 3 }, { 100, 1, 3 }, { 100, 1, 3 }, { 100, 1, 3 } }),
+    sig({ { 100, 1, 3 }, { 100, 1, 3 }, { 100, 1, 3 } }), gap), 2, "plain sales")
+  -- a short auction that vanished may have expired: not counted
+  equal(Velocity.Sold(sig({ { 100, 1, 0 }, { 100, 1, 3 } }), sig({ { 100, 1, 3 } }), gap), 0, "expired")
+  -- an undercut repost (same stack, lower price) is not a sale
+  equal(Velocity.Sold(sig({ { 100, 20, 3 } }), sig({ { 95, 20, 3 } }), gap), 0, "repost")
+  -- a commodity stack that shrank at the same price sold the difference
+  equal(Velocity.Sold(sig({ { 100, 20, 3 } }), sig({ { 100, 15, 3 } }), gap), 5, "partial")
+  -- an item that is gone entirely
+  equal(Velocity.Sold(sig({ { 300, 2, 2 }, { 300, 2, 3 } }), {}, gap), 4, "sold out")
+  -- encoding survives the round trip
+  local original = sig({ { 100, 1, 3 }, { 100, 1, 3 }, { 250, 5, 1 } })
+  local decoded = Velocity.Decode(Velocity.Encode(original))
+  equal(decoded["100:1:3"], 2, "decoded count")
+  equal(decoded["250:5:1"], 1, "decoded single")
+  equal(Velocity.PerDay({ ss = 6, so = 3600 }), 144, "rate")
+  check(Velocity.PerDay({ ss = 6, so = 600 }) == nil, "too little observation")
+end)
+
+test("full scans 20 minutes apart measure how fast an item sells", function()
+  M.addItem(4306, { name = "Silk Cloth", quality = 1, classID = 7, sellPrice = 150, commodity = false })
+  local silk = {}
+  for i = 1, 30 do silk[i] = M.addAuction(4306, 1, 1 * G + i) end
+  M.closeAuctionHouse()
+  M.advance(901)
+  M.openAuctionHouse()
+  M.advance(60)
+  check(DB:Current().sig, "the scan's signature was not kept")
+  for round = 1, 3 do
+    -- two sell, one short auction expires, one is reposted cheaper
+    for _ = 1, 2 do
+      local victim = table.remove(silk)
+      for i, auction in ipairs(M.auctions) do
+        if auction == victim then table.remove(M.auctions, i) break end
+      end
+    end
+    M.advance(1200)
+    check(Scan:StartFull(), "full scan refused in round " .. round)
+    M.advance(60)
+    equal(Scan.state, nil, "scan state in round " .. round)
+  end
+  local rec = DB:Get(4306)
+  local perDay = Velocity.PerDay(rec)
+  check(perDay, "no sales rate after an hour of scans (observed " .. tostring(rec.so) .. ")")
+  -- two sales per round, rounds 21 minutes apart (20 minutes plus the scan)
+  local expected = 2 / 1260 * 86400
+  check(math.abs(perDay - expected) < 3, ("sales per day: %.1f, expected %.1f"):format(perDay, expected))
+  -- shown in the tooltip
+  GameTooltip:SetOwner(UIParent, "ANCHOR_RIGHT")
+  M.tooltipPostCalls[1](GameTooltip, { id = 4306 })
+  local found = false
+  for _, line in ipairs(GameTooltip.lines) do
+    if line[1] == L.TT_SPEED then found = true end
+  end
+  check(found, "the tooltip has no sales line")
+end)
+
+test("deals that would take more than a week to sell are hidden", function()
+  local result = { units = 10, conf = 3 }
+  check(Deals.ApplyDemand({ units = 10, conf = 3 }, 1, { hideSlow = true }) == nil, "10 units at 1 a day")
+  local kept = Deals.ApplyDemand({ units = 10, conf = 2 }, 20, { hideSlow = true })
+  equal(kept.conf, 3, "fast sellers gain confidence")
+  local slow = Deals.ApplyDemand({ units = 10, conf = 3 }, 2, { hideSlow = true })
+  equal(slow.conf, 2, "5 days to sell costs confidence")
+  check(Deals.ApplyDemand(result, nil, { hideSlow = true }) == result, "unknown demand changes nothing")
+end)
+
+----------------------------------------------------------------------------
+-- 4. watch list
+
+test("prices typed in chat are understood", function()
+  equal(Util.ParseMoney("12"), 120000, "plain gold")
+  equal(Util.ParseMoney("1.5"), 15000, "decimal gold")
+  equal(Util.ParseMoney("12g 50s"), 125000, "gold and silver")
+  equal(Util.ParseMoney("50s"), 5000, "silver")
+  equal(Util.ParseMoney("1g20s5c"), 12005, "all coins")
+  equal(Util.ParseMoney("3골 20실"), 32000, "Korean units")
+  equal(Util.ParseMoney("7골드"), 70000, "Korean gold word")
+  check(Util.ParseMoney("abc") == nil, "not a price")
+  check(Util.ParseMoney("12x") == nil, "junk after a number")
+end)
+
+test("a watched item listed below its target raises an alert", function()
+  -- Kingsblood sells from 80s up
+  local link = M.itemLink(3356)
+  local chatBefore = #M.chat
+  SlashCmdList.BIGAUCTION("관심 " .. link .. " 70s")
+  local entry = Watch:Get(3356)
+  check(entry and entry.target == 7000, "watch entry not added")
+  check(#M.chat > chatBefore, "no confirmation in chat")
+  -- nothing below 45s yet
+  local alerts = 0
+  ns:Listen("ALERT", function(info) if info.kind == "watch" then alerts = alerts + 1 end end)
+  Scan:StartQuick()
+  M.advance(30)
+  equal(alerts, 0, "alert without a cheap listing")
+  -- someone lists two at 65s
+  M.addAuction(3356, 2, 65 * S)
+  Scan:StartQuick()
+  local banner = false
+  for _ = 1, 300 do
+    M.advance(0.1)
+    if #ns.Toast.shown > 0 then banner = true end
+  end
+  equal(alerts, 1, "alerts after the cheap listing")
+  check(banner, "no banner on screen")
+  check(#ns.Toast.shown == 0, "the banner did not go away by itself")
+  -- the same price does not alert again
+  Scan:StartQuick()
+  M.advance(30)
+  equal(alerts, 1, "repeated alert")
+  -- the market page shows it as reached
+  ns.Main:Show("market")
+  M.click(M.findButton(frame, L.TAB_WATCH:format(1)))
+  M.advance(1)
+  check(M.findText(frame, L.WATCH_HIT), "watch list does not show the hit")
+  -- the target can be changed in the list
+  local input
+  M.walk(ns.Main.pages.market.ui.watch, function(object)
+    if object.objectType == "EditBox" and object:IsVisible() then input = object end
+  end)
+  check(input, "target input missing")
+  input:SetFocus()
+  input:SetText("30s")
+  runScript(input, "OnEnterPressed")
+  equal(Watch:Get(3356).target, 3000, "target after editing")
+  SlashCmdList.BIGAUCTION("watch 3356 remove")
+  check(Watch:Get(3356) == nil, "removal by command")
+  -- the star in the deal details adds and removes
+  ns.Main:Show("deals")
+  M.advance(1)
+  local deal = Deals.list[1]
+  check(deal, "no deal to star")
+  ns.Main.pages.deals.ui.table:Select(deal)
+  M.advance(2)
+  M.click(ns.Main.pages.deals.ui.detail.body.watch)
+  check(Watch:Get(deal.key), "the star did not add the item")
+  M.click(ns.Main.pages.deals.ui.detail.body.watch)
+  check(Watch:Get(deal.key) == nil, "the star did not remove the item")
+  ns.Toast:HideAll()
+end)
+
+----------------------------------------------------------------------------
+-- 10. market movers
+
+test("market movers compare today with the week before", function()
+  local move = Market.Movement({ { day = 1, mv = 100 }, { day = 2, mv = 110 }, { day = 3, mv = 90 }, { day = 4, mv = 200 } })
+  equal(move.before, 100, "median of the days before")
+  equal(move.change, 100, "percent change")
+  check(Market.Movement({ { day = 4, mv = 200 } }) == nil, "one day is not enough")
+
+  local house = DB:Current()
+  local now = Util.Now()
+  for day = 3, 1, -1 do
+    DB:Observe(house, 2770, { ts = now - day * Util.DAY, mv = 25 * S, mn = 24 * S, q = 50, n = 5 })
+    DB:Observe(house, 2589, { ts = now - day * Util.DAY, mv = 2 * G, mn = 2 * G, q = 50, n = 5 })
+  end
+  -- bring today's numbers in again so the records carry today's day
+  Scan:StartQuick()
+  M.advance(30)
+  M.closeAuctionHouse()
+  M.advance(901)
+  M.openAuctionHouse()
+  M.advance(60)
+  local up, down = Market:Movers()
+  local rose, fell
+  for _, m in ipairs(up) do if m.key == 2770 then rose = m end end
+  for _, m in ipairs(down) do if m.key == 2589 then fell = m end end
+  check(rose and rose.change > 50, "copper ore should have risen")
+  check(fell and fell.change < -40, "linen should have fallen")
+  ns.Main:Show("market")
+  M.click(M.findButton(frame, L.TAB_RISERS))
+  M.advance(1)
+  check(M.findText(frame, "Copper Ore"), "risers list misses copper ore")
+  -- right-click adds to the watch list
+  local row = M.findButton(frame, "Copper Ore")
+  M.click(row, "RightButton")
+  check(Watch:Get(2770), "right-click did not add to the watch list")
+  Watch:Remove(2770)
+end)
+
+----------------------------------------------------------------------------
+-- 2. my auctions
+
+test("my auctions: undercuts are found and an auction can be cancelled", function()
+  -- the linen we posted earlier is still up; someone goes below it
+  local mineLinen
+  for _, owned in ipairs(M.owned) do
+    if owned.itemKey.itemID == 2589 and owned.status == 0 then mineLinen = owned end
+  end
+  check(mineLinen, "no linen auction of ours")
+  ns.Main:Show("mine")
+  M.advance(5)
+  check(#Mine.auctions >= 1, "owned auctions not read")
+  local alerts = 0
+  ns:Listen("ALERT", function(info) if info.kind == "undercut" then alerts = alerts + 1 end end)
+  M.addAuction(2589, 5, mineLinen.buyoutAmount - 50)
+  Scan:StartQuick()
+  M.advance(30)
+  equal(alerts, 1, "undercut alerts from the quick scan")
+  -- the live check confirms it with the exact price
+  M.click(M.findButton(frame, L.BTN_CHECK_COMPETITION))
+  M.advance(10)
+  local entry
+  for _, a in ipairs(Mine.auctions) do
+    if a.id == mineLinen.auctionID then entry = a end
+  end
+  check(entry, "our linen auction is not listed")
+  equal(entry.status, "undercut", "status")
+  equal(entry.competitor, mineLinen.buyoutAmount - 50, "competitor price")
+  equal(entry.suggest, mineLinen.buyoutAmount - 51, "suggested price")
+  check(M.findText(frame, L.MINE_UNDERCUT), "the page does not show the undercut")
+  -- cancel it: one click, the item comes back by mail
+  local cancel
+  for _, row in ipairs(ns.Main.pages.mine.ui.table.rows) do
+    if row.item == entry then
+      M.walk(row, function(object)
+        if object ~= row and object.objectType == "Button" and object.scripts.OnClick then cancel = object end
+      end)
+    end
+  end
+  check(cancel, "cancel button missing")
+  local ok = pcall(Mine.Cancel, Mine, entry)
+  check(not ok, "cancelling worked without a click")
+  M.click(cancel)
+  M.advance(3)
+  equal(M.cancelled, 1, "auctions cancelled")
+  local mailed = false
+  for _, mail in ipairs(M.inbox) do
+    if mail.subject:find("Linen Cloth", 1, true) then mailed = true end
+  end
+  check(mailed, "the cancelled item did not come back by mail")
+  ns.Toast:HideAll()
+end)
+
+----------------------------------------------------------------------------
+-- 5. mail
+
+test("auction mail is collected in one go, other mail is left alone", function()
+  -- a sale of an auction posted with BIG AUCTION, booked from its mail
+  M.bags[1][1] = { itemID = 9801, count = 1, bonus = "12721" }
+  M.fireEvent("BAG_UPDATE_DELAYED")
+  ns.Main:Show("resell")
+  M.advance(10)
+  local row = M.findButton(frame, "Superior Cloak of the Test")
+  local post
+  M.walk(row, function(object)
+    if object.objectType == "Button" and object ~= row and object.scripts.OnClick then post = object end
+  end)
+  M.click(post)
+  M.advance(2)
+  local cloakAuction
+  for id, entry in pairs(Ledger.Data().posted) do
+    if entry.key == "9801:12721" then cloakAuction = id end
+  end
+  check(cloakAuction, "the cloak post is not tracked")
+  M.sellOwned(cloakAuction, true)
+  local earnedBefore = Ledger.Data().totals.earned
+
+  M.addMail({ subject = "Auction won: Heavy Stone", items = { { itemID = 2838, count = 4 } }, invoice = { type = "buyer", itemName = "Heavy Stone" } })
+  M.addMail({ sender = "Friend", subject = "hello", items = { { itemID = 2589, count = 1 } } })
+  M.addMail({ sender = "Seller", subject = "COD", cod = 500, items = { { itemID = 2589, count = 2 } } })
+  M.closeAuctionHouse()
+  M.openMail()
+  M.advance(1)
+  local mails = Mail:Count()
+  equal(mails, 3, "auction mails to collect (cancelled linen, cloak gold, won stones)")
+  local button = M.findButton(MailFrame, L.MAIL_BUTTON:format(3, ""):sub(1, 10))
+  check(button, "mailbox button missing")
+  local moneyBefore = M.money
+  M.click(button)
+  M.advance(6)
+  equal(Mail:Count(), 0, "auction mail left")
+  equal(#M.inbox, 2, "mails left (player and COD)")
+  check(M.money > moneyBefore, "the sale gold was not taken")
+  local totals = Ledger.Data().totals
+  check(totals.earned > earnedBefore, "the cloak sale was not booked from its mail")
+  check(Ledger.Data().posted[cloakAuction] == nil, "the booked post is still tracked")
+  -- the owned-list path must not book it again
+  M.fireEvent("OWNED_AUCTIONS_UPDATED")
+  equal(Ledger.Data().totals.earned, totals.earned, "booked twice")
+  M.closeMail()
+  M.openAuctionHouse()
+  M.advance(60)
+end)
+
+----------------------------------------------------------------------------
+-- 6. crafting
+
+test("crafting profit from recorded recipes", function()
+  M.addItem(2835, { name = "Rough Stone", quality = 1, classID = 7, sellPrice = 2, commodity = true })
+  M.addItem(2862, { name = "Rough Sharpening Stone", quality = 1, classID = 0, sellPrice = 2, commodity = true })
+  M.addItem(2880, { name = "Weak Flux", quality = 1, classID = 7, sellPrice = 25, commodity = true })
+  -- the blade from linen and a flux a merchant sells; a whetstone from a stone nobody sells
+  M.profession = {
+    name = "Blacksmithing",
+    recipes = {
+      [2738] = { output = 15210, reagents = { { 2589, 4 }, { 2880, 1 } } },
+      [2660] = { output = 2862, reagents = { { 2835, 1 } } },
+      [9999] = { output = 4446, learned = false, reagents = { { 2589, 1 } } },
+    },
+  }
+  M.merchant = { { itemID = 2880, price = 100, stack = 1 } }
+  MerchantFrame:Show()
+  M.fireEvent("MERCHANT_SHOW")
+  equal(ns.db.vendorBuy[2880], 100, "merchant price recorded")
+  M.fireEvent("MERCHANT_CLOSED")
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(1)
+  local list = Craft:List("Blacksmithing")
+  equal(#list, 2, "learned recipes recorded")
+  local blade, whetstone
+  for _, r in ipairs(list) do
+    if r.output == 15210 then blade = r end
+    if r.output == 2862 then whetstone = r end
+  end
+  check(blade and whetstone, "recipes missing")
+  local linen = Craft.ReagentCost(2589)
+  equal(blade.cost, linen * 4 + 100, "blade reagent cost (optional reagent left out)")
+  equal(blade.missing, 0, "every blade reagent has a price")
+  local price = Craft.ProductPrice(15210)
+  equal(blade.revenue, math.floor(price * 0.95), "blade revenue after the cut")
+  equal(blade.profit, blade.revenue - blade.cost, "blade profit")
+  equal(whetstone.missing, 1, "the rough stone has no price")
+  check(whetstone.profit == nil, "no profit without all prices")
+  ns.Main:Show("craft")
+  M.advance(1)
+  check(M.findText(frame, "Raider's Blade"), "crafting page misses the blade")
+  check(M.findText(frame, "Blacksmithing"), "profession tab missing")
+  M.hover(M.findButton(frame, "Raider's Blade"))
+  M.click(M.findButton(frame, L.CRAFT_PROFITABLE_ONLY))
+  M.advance(1)
+  check(not M.findText(frame, "Rough Sharpening Stone"), "an unpriced recipe passed the profitable filter")
+end)
+
+----------------------------------------------------------------------------
+-- 9. farming
+
+test("farming: loot is valued and gold per hour is tracked by zone", function()
+  Farm:Reset()
+  ns.settings.farmAuto = true
+  -- someone else's loot and crafted items do not count
+  M.loot(M.itemLink(2589), 3, "Player-1-0099")
+  check(Farm:Current() == nil, "another player's loot started a session")
+  M.fireEvent("CHAT_MSG_LOOT", "You create: " .. M.itemLink(2862) .. ".", "Me", "", "", "Me", "", 0, 0, "", 0, 1, "Player-1-0001")
+  check(Farm:Current() == nil, "a crafted item started a session")
+
+  M.loot(M.itemLink(2589), 5)
+  local session = Farm:Current()
+  check(session and session.running, "the first loot did not start a session")
+  equal(session.items[2589], 5, "looted linen")
+  M.lootMoney(1234)
+  equal(session.money, 1234, "looted gold")
+  -- gold from elsewhere (not while looting) does not count
+  M.advance(5)
+  M.money = M.money + 5000
+  M.fireEvent("PLAYER_MONEY")
+  equal(session.money, 1234, "gold outside loot counted")
+  M.advance(400)
+  M.mapID = 1436
+  M.loot(M.itemLink(2838), 2)
+  M.advance(400)
+  local summary = Farm:Summary()
+  local linenValue = Farm.Value(2589)
+  check(linenValue and linenValue > 13, "linen is worth more on the auction house than at a vendor")
+  equal(summary.money, 1234, "summary gold")
+  check(summary.worth >= linenValue * 5, "summary worth")
+  check(summary.perHour and summary.perHour > 0, "gold per hour")
+  check(math.abs(summary.active - 805) < 3, "active time " .. summary.active)
+  ns.Main:Show("farm")
+  M.advance(2)
+  check(M.findText(frame, "Linen Cloth"), "farming page misses the linen")
+  -- pause and resume
+  M.click(ns.Main.pages.farm.ui.toggle)
+  check(not Farm:Current().running, "pause")
+  local paused = Farm:Active()
+  M.advance(100)
+  equal(math.floor(Farm:Active()), math.floor(paused), "time ran while paused")
+  M.click(ns.Main.pages.farm.ui.toggle)
+  check(Farm:Current().running, "resume")
+  -- ending keeps it in the zone statistics
+  M.click(ns.Main.pages.farm.ui.stop)
+  check(Farm:Current() == nil, "session still running")
+  local zones = Farm:Zones()
+  equal(#zones, 2, "zones with enough time")
+  check(M.findText(frame, "Elwynn Forest") and M.findText(frame, "Westfall"), "zones not shown")
+  M.mapID = 1429
+end)
+
+test("an auto-started session pauses after ten idle minutes", function()
+  Farm:Reset()
+  M.loot(M.itemLink(2589), 1)
+  M.advance(60)
+  local before = Farm:Active()
+  M.advance(Farm.IDLE_PAUSE + 60)
+  local session = Farm:Current()
+  check(not session.running, "the session kept running while idle")
+  check(Farm:Active() < before + 60, "idle time was counted")
+  Farm:Reset()
+end)
+
+----------------------------------------------------------------------------
+-- 14. overpay guard
+
+test("buying far above the usual price in Blizzard's window warns", function()
+  local warnings = 0
+  ns:Listen("ALERT", function(info) if info.kind == "guard" then warnings = warnings + 1 end end)
+  local pricey = M.addAuction(4446, 1, 400 * G)
+  AuctionHouseFrame:StartItemBuyout(pricey.id, pricey.buyout)
+  equal(warnings, 1, "warning for a 10x item")
+  equal(#M.blizzardBuys, 1, "Blizzard's own purchase flow still ran")
+  local fair = M.addAuction(4446, 1, 41 * G)
+  AuctionHouseFrame:StartItemBuyout(fair.id, fair.buyout)
+  equal(warnings, 1, "warning for a fair price")
+  AuctionHouseFrame:StartCommoditiesPurchase(2589, 5, 20 * G, 100 * G)
+  equal(warnings, 2, "warning for an overpriced commodity")
+  ns:Set("overpayWarn", false)
+  AuctionHouseFrame:StartItemBuyout(pricey.id, pricey.buyout)
+  equal(warnings, 2, "warning while switched off")
+  ns:Set("overpayWarn", true)
+  check(Guard.Check(500, 100, 200) == 5, "ratio")
+  check(Guard.Check(150, 100, 200) == nil, "below the threshold")
+  ns.Toast:HideAll()
+end)
+
+test("the new pages build, refresh and survive hovering", function()
+  for _, id in ipairs({ "market", "craft", "mine", "farm", "settings", "deals" }) do
+    ns.Main:Show(id)
+    M.advance(2)
+    check(ns.Main:IsShown(id), id .. " not shown")
+    M.walk(frame, function(object)
+      if object.scripts and object.scripts.OnEnter and object:IsVisible() then M.hover(object) end
+    end)
+  end
+  -- every page is reachable from the sidebar
+  equal(#ns.Main.order, 8, "pages")
 end)
 
 ----------------------------------------------------------------------------

@@ -78,6 +78,8 @@ local function statRow(parent, label, anchor, gap)
   return row
 end
 
+local updateDetail
+
 local function buildDetail(parent)
   local panel = W.Panel(parent, 6, c.panel, c.line)
   panel:SetWidth(DETAIL_WIDTH)
@@ -105,10 +107,29 @@ local function buildDetail(parent)
   body.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   body.name = W.Text(body, 13, "bold", c.text)
   body.name:SetPoint("TOPLEFT", body.icon, "TOPRIGHT", 10, -2)
-  body.name:SetPoint("RIGHT", body, "RIGHT", -14, 0)
+  body.name:SetPoint("RIGHT", body, "RIGHT", -46, 0)
   body.sub = W.Text(body, 11, "regular", c.dim)
   body.sub:SetPoint("TOPLEFT", body.name, "BOTTOMLEFT", 0, -5)
-  body.sub:SetPoint("RIGHT", body, "RIGHT", -14, 0)
+  body.sub:SetPoint("RIGHT", body, "RIGHT", -46, 0)
+
+  -- add to the watch list (or take it off)
+  body.watch = W.Button(body, {
+    icon = "star", style = "ghost", width = 30, height = 30, iconSize = 16,
+    tooltip = L.BTN_WATCH, tooltipBody = L.TIP_WATCH_BUTTON,
+    onClick = function()
+      if not selected then return end
+      local Watch = ns.Watch
+      if Watch:Get(selected.key) then
+        Watch:Remove(selected.key)
+      else
+        local target = Watch:SuggestTarget(selected.key) or selected.unit
+        Watch:Add(selected.key, selected.itemID, math.max(1, math.floor(target)), selected.link)
+        ns:Print(L.WATCH_ADDED, selected.link or ("#" .. selected.itemID), Util.Money(target, true))
+      end
+      updateDetail()
+    end,
+  })
+  body.watch:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -12)
 
   local anchor = CreateFrame("Frame", nil, body)
   anchor:SetSize(1, 1)
@@ -120,10 +141,11 @@ local function buildDetail(parent)
   body.sell = statRow(body, L.D_SELL, body.cost, 2)
   body.cut = statRow(body, L.D_CUT, body.sell, 2)
   body.ref = statRow(body, L.D_REFERENCE, body.cut, 2)
+  body.speed = statRow(body, L.D_SPEED, body.ref, 2)
 
   local rule = W.Fill(body, c.line, "BORDER")
   rule:SetHeight(1)
-  rule:SetPoint("TOPLEFT", body.ref, "BOTTOMLEFT", 0, -8)
+  rule:SetPoint("TOPLEFT", body.speed, "BOTTOMLEFT", 0, -8)
   rule:SetPoint("RIGHT", body, "RIGHT", -16, 0)
 
   body.profitLabel = W.Text(body, 11, "regular", c.dim)
@@ -145,7 +167,7 @@ local function buildDetail(parent)
   body.chart = W.Sparkline(body)
   body.chart:SetPoint("TOPLEFT", body.chartLabel, "BOTTOMLEFT", 0, -6)
   body.chart:SetPoint("RIGHT", body, "RIGHT", -16, 0)
-  body.chart:SetHeight(44)
+  body.chart:SetHeight(34)
 
   -- actions, from the bottom up
   body.ignore = W.Button(body, {
@@ -256,7 +278,7 @@ local function updateBuyButton(deal)
   end
 end
 
-local function updateDetail()
+function updateDetail()
   local panel = ui.detail
   if not panel then return end
   local deal = selected
@@ -270,6 +292,10 @@ local function updateDetail()
   local r, g, b = Util.QualityColor(deal.quality)
   body.name:SetTextColor(r, g, b)
   body.sub:SetText(statusText(deal))
+  local watched = ns.Watch:Get(deal.key) ~= nil
+  local starColor = watched and c.gold or c.dim
+  body.watch.icon:SetVertexColor(starColor[1], starColor[2], starColor[3])
+  body.watch.tipTitle = watched and L.BTN_UNWATCH or L.BTN_WATCH
 
   local vendor = deal.kind == "vendor"
   local cut = vendor and 0 or DB:Cut()
@@ -283,6 +309,15 @@ local function updateDetail()
   body.cut.value:SetText(vendor and "-" or ("-" .. Util.Money(math.floor(deal.sell * cut + 0.5) * deal.units, true)))
   body.ref.value:SetText(deal.ref and Util.Money(deal.ref, true) or "-")
   body.ref.label:SetText((deal.days and deal.days > 0) and L.D_REFERENCE_DAYS:format(deal.days) or L.D_REFERENCE)
+  if vendor then
+    body.speed.value:SetText("-")
+  elseif deal.perDay then
+    local speed = L.SPEED_PER_DAY:format(Util.Comma(math.floor(deal.perDay + 0.5)))
+    if deal.sellDays and deal.sellDays > 3 then speed = T.Colorize(speed, c.amber) end
+    body.speed.value:SetText(speed)
+  else
+    body.speed.value:SetText(T.Colorize(L.SPEED_UNKNOWN, c.mute))
+  end
 
   body.profit:SetText(Util.Money(deal.profit, true))
   body.roi:SetText("+" .. Util.Percent(deal.roi))

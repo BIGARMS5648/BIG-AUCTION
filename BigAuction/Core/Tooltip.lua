@@ -37,6 +37,11 @@ local function addPrices(tooltip, data)
   if (rec.q or 0) > 0 then
     tooltip:AddDoubleLine(L.TT_LISTED, Util.Comma(rec.q), DIM[1], DIM[2], DIM[3], TEXT[1], TEXT[2], TEXT[3])
   end
+  local perDay = ns.Velocity.PerDay(rec)
+  if perDay then
+    tooltip:AddDoubleLine(L.TT_SPEED, L.SPEED_PER_DAY:format(Util.Comma(math.floor(perDay + 0.5))),
+      DIM[1], DIM[2], DIM[3], TEXT[1], TEXT[2], TEXT[3])
+  end
   tooltip:AddDoubleLine(L.TT_UPDATED, Util.Ago(rec.t), DIM[1], DIM[2], DIM[3], DIM[1], DIM[2], DIM[3])
 end
 

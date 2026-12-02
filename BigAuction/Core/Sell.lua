@@ -151,7 +151,7 @@ function Sell:Post(entry, price)
   if deposit and GetMoney() < deposit then return false, L.SELL_NO_DEPOSIT end
 
   local pending = {
-    key = entry.key, quantity = quantity, unit = price, commodity = commodity,
+    key = entry.key, quantity = quantity, unit = price, commodity = commodity, link = entry.link,
     args = commodity and { item, duration, quantity, price } or { item, duration, quantity, nil, price },
     time = GetTime(),
   }
@@ -191,7 +191,7 @@ ns:On("AUCTION_HOUSE_AUCTION_CREATED", function(auctionID)
   local pending = Sell.pendingPost
   if not pending then return end
   Sell.pendingPost = nil
-  ns.Ledger:TrackPost(auctionID, pending.key, pending.quantity, pending.unit)
+  ns.Ledger:TrackPost(auctionID, pending.key, pending.quantity, pending.unit, pending.link)
   Sell.live[tostring(pending.key)] = nil
   ns:Print(L.SELL_POSTED, Util.Comma(pending.quantity), Util.Money(pending.unit, true))
   ns:Fire("SELL_UPDATED")

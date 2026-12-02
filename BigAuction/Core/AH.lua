@@ -202,7 +202,7 @@ local function sendSearch(job)
     job.tries = job.tries + 1
     local before = sentCount
     job.sentAt = GetTime()
-    C_AuctionHouse.SendSearchQuery(job.itemKey, SORT_ITEM, false)
+    C_AuctionHouse.SendSearchQuery(job.itemKey, SORT_ITEM, job.separate and true or false)
     local gen = generation
     -- the client sometimes drops a query without a word: send it again
     C_Timer.After(RESEND_AFTER, function()
@@ -237,8 +237,9 @@ ns:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
 end)
 
 -- callback(result, err); result = { rows = { {p, q, id, own, ...} }, commodity = bool, itemKey }
-function AH:Search(itemKey, callback, tag, front)
-  enqueue({ kind = "search", itemKey = itemKey, callback = callback, tag = tag }, front)
+-- separate: list our own auctions apart from others at the same price
+function AH:Search(itemKey, callback, tag, front, separate)
+  enqueue({ kind = "search", itemKey = itemKey, callback = callback, tag = tag, separate = separate }, front)
 end
 
 -- Rows of a search the client already holds (after a purchase the client

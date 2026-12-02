@@ -62,6 +62,32 @@ function Util.MoneyPlain(copper, precise)
   return (Util.Money(copper, precise):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
+-- "12", "12.5" (gold), "12g 50s", "50s", "30c", "1g20s5c" -> copper; nil if not a price
+function Util.ParseMoney(text)
+  if type(text) ~= "string" then return nil end
+  text = text:lower():gsub("%s+", ""):gsub(",", "")
+  -- Korean units: 골드/골, 실버/실, 코퍼/코
+  text = text:gsub("골드", "g"):gsub("골", "g"):gsub("실버", "s"):gsub("실", "s"):gsub("코퍼", "c"):gsub("코", "c")
+  if text == "" then return nil end
+  local plain = tonumber(text)
+  if plain then return plain >= 0 and floor(plain * 10000 + 0.5) or nil end
+  local total, matched = 0, false
+  local rest = text:gsub("(%d+%.?%d*)([gsc])", function(amount, unit)
+    local value = tonumber(amount) or 0
+    matched = true
+    if unit == "g" then
+      total = total + value * 10000
+    elseif unit == "s" then
+      total = total + value * 100
+    else
+      total = total + value
+    end
+    return ""
+  end)
+  if not matched or rest ~= "" then return nil end
+  return floor(total + 0.5)
+end
+
 -- Plain "12.5" gold number for edit boxes.
 function Util.GoldNumber(copper)
   local gold = (copper or 0) / 10000

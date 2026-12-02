@@ -95,6 +95,7 @@ ns.defaults = {
   maxShare = 35, -- percent of the listed supply a flip may buy up
   minConfidence = 2, -- 1 low, 2 medium, 3 high
   undercut = 1, -- copper below the next competitor when estimating the resale price
+  hideSlow = true, -- hide flips that would take more than a week to sell (once sales are known)
   showFlip = true,
   showVendor = true,
   -- behaviour
@@ -104,6 +105,12 @@ ns.defaults = {
   autoVerify = true, -- confirm quick scan candidates with a live search
   liveInterval = 0, -- seconds between automatic quick scans, 0 = off
   postDuration = 2, -- 1 = 12h, 2 = 24h, 3 = 48h
+  watchAlerts = true, -- alert when a watched item is listed at or below its target
+  undercutAlerts = true, -- alert when someone lists below one of our auctions
+  overpayWarn = true, -- warn when buying far above the usual price in Blizzard's window
+  overpayRatio = 200, -- percent of the usual price that triggers the warning
+  mailButton = true, -- "collect auction mail" button at the mailbox
+  farmAuto = true, -- start the farming tracker on the first loot
   tooltip = true,
   sound = true,
   historyDays = 21,
@@ -171,7 +178,14 @@ end)
 -- slash commands and the minimap addon menu
 
 local function slash(message)
-  message = (message or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  message = (message or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  -- the watch list command keeps its arguments as typed (item links)
+  local command, rest = message:match("^(%S+)%s*(.-)$")
+  if command and (command:lower() == "watch" or command == "관심") then
+    ns.Watch:Command(rest)
+    return
+  end
+  message = message:lower()
   if message == "scan" or message == "스캔" then
     ns.Scan:StartFull()
   elseif message == "quick" or message == "빠른" then
@@ -186,6 +200,7 @@ local function slash(message)
     ns:Print("  /ba scan - " .. L.HELP_SCAN)
     ns:Print("  /ba quick - " .. L.HELP_QUICK)
     ns:Print("  /ba reset - " .. L.HELP_RESET)
+    ns:Print("  /ba watch [link] [price] - " .. L.HELP_WATCH)
   else
     ns:Fire("TOGGLE_WINDOW")
   end

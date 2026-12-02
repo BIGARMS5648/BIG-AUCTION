@@ -66,6 +66,7 @@ function Ledger:AddSale(key, quantity, gross, mode, faction)
   local ledger = data()
   local id = tostring(key)
   local entry = ledger.inv[id]
+  -- "ah": gross before the auction house cut; "vendor" and "net": what was received
   local net = gross
   if mode == "ah" then net = floor(gross * (1 - DB:Cut(faction))) end
   local basis = 0
@@ -122,8 +123,23 @@ end
 ----------------------------------------------------------------------------
 -- auctions posted through the addon, and their sales
 
-function Ledger:TrackPost(auctionID, key, quantity, unit)
-  data().posted[auctionID] = { key = key, qty = quantity, unit = unit, t = Util.Now() }
+function Ledger:TrackPost(auctionID, key, quantity, unit, link)
+  data().posted[auctionID] = { key = key, qty = quantity, unit = unit, t = Util.Now(), link = link }
+end
+
+-- The gold mail of a sold auction (Mail.lua): book it when it is one of ours
+-- the owned list did not show as sold. net = price minus the auction house cut.
+function Ledger:BookInvoice(itemName, quantity, net)
+  local ledger = data()
+  for id, post in pairs(ledger.posted) do
+    local name = post.link and Util.NameFromLink(post.link)
+    if not name then name = Util.ItemInfo(Util.ItemIDOfKey(post.key)) end
+    if name == itemName and (post.qty == quantity or not quantity) then
+      ledger.posted[id] = nil
+      return self:AddSale(post.key, quantity or post.qty, net, "net")
+    end
+  end
+  return nil
 end
 
 -- Sold auctions stay in the owned list until their gold is collected: each one
@@ -163,21 +179,6 @@ end
 
 ns:On("OWNED_AUCTIONS_UPDATED", checkOwned)
 
--- Ask for our auctions once per visit, when the auction house is idle.
-local asked = false
-local function queryOwned()
-  if asked or not ns.AH.open or next(data().posted) == nil then return end
-  if ns.Scan:IsRunning() or ns.AH:IsBusy() or not C_AuctionHouse.IsThrottledMessageSystemReady() then
-    C_Timer.After(3, queryOwned)
-    return
-  end
-  asked = true
-  C_AuctionHouse.QueryOwnedAuctions({})
-end
-
-ns:Listen("AH_OPENED", function()
-  asked = false
-  C_Timer.After(2, queryOwned)
-end)
+-- (Mine.lua asks for our auctions on every visit; the answer lands in checkOwned)
 
 ns:Listen("DB_READY", data)

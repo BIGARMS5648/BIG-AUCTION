@@ -15,7 +15,7 @@
 local _, ns = ...
 
 local L = ns.L
-local Util, Stats, DB, Deals, AH = ns.Util, ns.Stats, ns.DB, ns.Deals, ns.AH
+local Util, Stats, DB, Deals, AH, Velocity = ns.Util, ns.Stats, ns.DB, ns.Deals, ns.AH, ns.Velocity
 
 local Scan = {
   state = nil, -- nil | "full-wait" | "full-read" | "full-work" | "quick" | "quick-work"
@@ -102,14 +102,15 @@ local function readReplicate()
   local missing = {}
   local auctions = 0
 
-  local function add(key, itemID, unit, count, link)
+  local function add(key, itemID, unit, count, link, band)
     local entry = byKey[key]
     if not entry then
-      entry = { itemID = itemID, q = {}, n = 0, link = link }
+      entry = { itemID = itemID, q = {}, n = 0, link = link, sig = {} }
       byKey[key] = entry
     end
     entry.q[unit] = (entry.q[unit] or 0) + count
     entry.n = entry.n + 1
+    Velocity.Add(entry.sig, unit, count, band)
     auctions = auctions + 1
   end
 
@@ -120,17 +121,19 @@ local function readReplicate()
       count = (count and count > 0) and count or 1
       local unit = floor(buyout / count)
       if unit > 0 then
+        -- the time-left band tells expiring auctions from sold ones (Velocity.lua)
+        local band = C_AuctionHouse.GetReplicateItemTimeLeft(index)
         if Util.IsGear(itemID) then
           -- random suffix gear is priced per suffix: the link tells them apart
           local link = C_AuctionHouse.GetReplicateItemLink(index)
           if link then
             local key = Util.KeyFromLink(link, itemID)
-            add(key, itemID, unit, count, Util.IsVariantKey(key) and link or nil)
+            add(key, itemID, unit, count, Util.IsVariantKey(key) and link or nil, band)
           else
-            missing[#missing + 1] = { index, itemID, unit, count }
+            missing[#missing + 1] = { index, itemID, unit, count, band }
           end
         else
-          add(itemID, itemID, unit, count)
+          add(itemID, itemID, unit, count, nil, band)
         end
       end
     end
@@ -150,7 +153,7 @@ local function readReplicate()
       local link = AH.open and C_AuctionHouse.GetReplicateItemLink(m[1])
       if link then
         local key = Util.KeyFromLink(link, m[2])
-        add(key, m[2], m[3], m[4], Util.IsVariantKey(key) and link or nil)
+        add(key, m[2], m[3], m[4], Util.IsVariantKey(key) and link or nil, m[5])
       else
         still[#still + 1] = m
       end
@@ -193,6 +196,7 @@ local function processFull(byKey, house, time)
       q = total,
       n = entry.n,
     })
+    ns.Watch:Check(key, entry.itemID, levels[1].p, total)
     for i = #levels, keep + 1, -1 do levels[i] = nil end
     snapshot[key] = { itemID = entry.itemID, total = total, levels = levels, link = entry.link }
     if k % 20 == 0 then
@@ -206,6 +210,11 @@ local function processFull(byKey, house, time)
     if rec.t ~= time then rec.q, rec.n = 0, 0 end
   end
   house.lastFull = time
+
+  -- sales since the previous full scan, before the deals are judged
+  local sigs = {}
+  for k = 1, keyCount do sigs[keys[k]] = byKey[keys[k]].sig end
+  Velocity:Update(house, sigs, time)
 
   Deals.list, Deals.byId, Deals.waitingVendor = {}, {}, {}
   Deals.snapshot, Deals.snapshotTime = snapshot, time
@@ -331,7 +340,9 @@ local function processQuick(results, house, time)
           -- our own auction may be the cheapest one: nothing to buy there
           if not row.containsOwnerItem then
             Deals:CollectQuick(itemID, itemID, minPrice, row.totalQuantity or 0, time)
+            ns.Watch:Check(itemID, itemID, minPrice, row.totalQuantity)
           end
+          ns.Mine:CheckBrowse(itemID, minPrice)
         end
       end
     end
@@ -342,6 +353,7 @@ local function processQuick(results, house, time)
   end
   Deals.itemKeys, Deals.keysByItem = itemKeys, keysByItem
   house.lastQuick = time
+  ns.Mine:AfterBrowse()
 end
 
 function Scan:StartQuick(chained)
@@ -409,7 +421,12 @@ ns:Listen("AH_OPENED", function()
     ns:Fire("SCAN_TICK")
     local interval = ns.settings.liveInterval
     if interval and interval > 0 and not Scan.state and not AH:IsBusy() and not (ns.Buy and ns.Buy:IsBusy()) then
-      if GetTime() - (Scan.lastQuickAt or 0) >= interval then Scan:StartQuick(true) end
+      -- while watching, a full scan every 15 minutes also measures how fast things sell
+      if ns.settings.autoFullScan and Scan:FullCooldown() == 0 then
+        Scan:StartFull()
+      elseif GetTime() - (Scan.lastQuickAt or 0) >= interval then
+        Scan:StartQuick(true)
+      end
     end
   end)
 end)

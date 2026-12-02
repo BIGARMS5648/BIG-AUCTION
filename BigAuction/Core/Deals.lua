@@ -42,6 +42,24 @@ function Deals.Confidence(days, support)
   return 1
 end
 
+-- Demand check: a flip only pays once the items sell. perDay: estimated units
+-- sold per day (Velocity.lua), nil while unknown. Returns the result with the
+-- confidence adjusted, or nil when it would take too long to sell.
+function Deals.ApplyDemand(result, perDay, settings)
+  if not result then return nil end
+  result.perDay = perDay
+  if not perDay then return result end
+  local days = perDay > 0 and (result.units / perDay) or huge
+  result.sellDays = days
+  if settings.hideSlow and days > 7 then return nil end
+  if days <= 1 then
+    result.conf = min(3, result.conf + 1)
+  elseif days > 3 then
+    result.conf = max(1, result.conf - 1)
+  end
+  return result
+end
+
 -- levels: price levels sorted ascending, own auctions removed
 -- ctx: { ref = reference price or nil, days = days of history, cut = AH cut (0.05),
 --        total = units listed (defaults to the levels' sum) }
@@ -179,6 +197,7 @@ local function put(self, kind, key, itemID, result, extra)
   deal.profit, deal.roi, deal.ceiling = result.profit, result.roi, result.ceiling
   deal.top, deal.conf, deal.support = result.top, result.conf, result.support
   deal.ref, deal.days = result.ref, result.days
+  deal.perDay, deal.sellDays = result.perDay, result.sellDays
   deal.unit = result.units > 0 and (result.cost / result.units) or 0
   if extra then
     for k, v in pairs(extra) do deal[k] = v end
@@ -189,7 +208,13 @@ end
 local function context(key, total, faction)
   local rec = DB:Get(key)
   local ref, days = DB:Reference(rec)
-  return { ref = ref, days = days or 0, cut = DB:Cut(faction), total = total }
+  return { ref = ref, days = days or 0, cut = DB:Cut(faction), total = total, perDay = ns.Velocity.PerDay(rec) }
+end
+
+local function evaluateFlip(levels, ctx, settings)
+  local flip = Deals.ApplyDemand(Deals.EvaluateFlip(levels, ctx, settings), ctx.perDay, settings)
+  if flip and flip.conf < settings.minConfidence then return nil end
+  return flip
 end
 
 -- Evaluate one item's price levels and file the resulting deals.
@@ -204,8 +229,7 @@ function Deals:Collect(key, entry, time)
   local itemID, levels = entry.itemID, entry.levels
   local extra = { provisional = false, time = time, link = entry.link }
 
-  local flip = Deals.EvaluateFlip(levels, context(key, entry.total), settings)
-  if flip and flip.conf < settings.minConfidence then flip = nil end
+  local flip = evaluateFlip(levels, context(key, entry.total), settings)
   local deal = put(self, "flip", key, itemID, flip, extra)
   if deal then deal.state, deal.live = nil, nil end
 
@@ -304,8 +328,7 @@ function Deals:ApplyLive(deal, result, isSibling)
   if deal.kind == "vendor" then
     evaluated = Deals.EvaluateVendor(levels, DB:VendorPrice(deal.itemID), settings)
   else
-    evaluated = Deals.EvaluateFlip(levels, context(deal.key, nil), settings)
-    if evaluated and evaluated.conf < settings.minConfidence then evaluated = nil end
+    evaluated = evaluateFlip(levels, context(deal.key, nil), settings)
   end
   deal.live = { rows = rows, commodity = result.commodity, itemKey = result.itemKey, time = GetTime() }
   deal.commodity = result.commodity
@@ -406,7 +429,7 @@ end
 
 local rebuildSoon = Util.Debouncer(0.4, function() Deals:Rebuild() end)
 local REBUILD_KEYS = {
-  minProfit = true, minROI = true, maxSpend = true, maxShare = true, minConfidence = true, undercut = true,
+  minProfit = true, minROI = true, maxSpend = true, maxShare = true, minConfidence = true, undercut = true, hideSlow = true,
 }
 
 ns:Listen("SETTINGS_CHANGED", function(key)
