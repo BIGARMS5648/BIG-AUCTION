@@ -208,7 +208,18 @@ local function dump()
     for _, child in ipairs(children) do visit(child, clip, alpha) end
   end
   visit(frame, nil, 1)
-  return { width = fw + MARGIN * 2, height = fh + MARGIN * 2, ops = ops }
+  local scene = { width = fw + MARGIN * 2, height = fh + MARGIN * 2, ops = ops }
+  -- a tooltip on show is drawn below the row it belongs to
+  local tip = GameTooltip
+  if tip:IsShown() and tip.owner and tip.owner ~= frame then
+    local l, b, w, h = absolute(tip.owner)
+    local lines = {}
+    for _, line in ipairs(tip.lines or {}) do
+      lines[#lines + 1] = { left = line[1], right = line[2], color = line.color, rightColor = line.rightColor, wrap = line.wrap }
+    end
+    scene.tooltip = { x = X(l + math.min(220, w * 0.3)), y = Y(b) + 4, rowTop = Y(b + h), title = tip.text or "", lines = lines }
+  end
+  return scene
 end
 
 local function json(value)
@@ -357,16 +368,36 @@ M.profession = {
     [2337] = { output = 858, reagents = { { 118, 2 }, { 2450, 1 } } },
     [3447] = { output = 929, reagents = { { 3356, 1 }, { 2453, 1 }, { 3372, 1 } } },
     [3452] = { output = 3827, reagents = { { 3356, 1 }, { 3820, 1 }, { 3372, 1 } } },
-    [3171] = { output = 3383, learned = false, reagents = { { 765, 2 }, { 2450, 2 }, { 3371, 1 } },
-      source = name("제조법: 지혜의 비약 (경매장, 판매 상인)", "Recipe: Elixir of Wisdom (auction house, vendors)") },
-    [3177] = { output = 3389, learned = false, reagents = { { 2450, 2 }, { 765, 1 }, { 3371, 1 } },
-      source = name("전문가 연금술사 (5골드)", "Expert alchemy trainer (5 gold)") },
+    [3171] = { name = name("지혜의 비약", "Elixir of Wisdom"), output = 3383, learned = false,
+      reagents = { { 765, 2 }, { 2450, 2 }, { 3371, 1 } } },
+    [3177] = { name = name("방어의 비약", "Elixir of Defense"), output = 3389, learned = false,
+      reagents = { { 2450, 2 }, { 765, 1 }, { 3371, 1 } } },
   },
 }
-M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 } }
+-- a walk through the city: the alchemy trainer, then a merchant with recipes
+M.maps[1453] = name("스톰윈드", "Stormwind City")
+M.mapID = 1453
+M.subZone = name("구시가지", "Old Town")
+M.position = { 0.4637, 0.7921 }
+M.npcName = name("연금술사 리나", "Alchemist Lina")
+M.trainer = {
+  kind = "Tradeskills", skill = name("연금술", "Alchemy"),
+  services = {
+    { name = name("최하급 치유 물약", "Minor Healing Potion"), type = "used", cost = 10 },
+    { name = name("방어의 비약", "Elixir of Defense"), type = "unavailable", cost = 1 * G + 50 * S, rank = 130 },
+  },
+}
+M.fireEvent("TRAINER_SHOW")
+M.advance(1)
+M.trainer = nil
+M.subZone = name("상업 지구", "Trade District")
+M.position = { 0.6412, 0.6018 }
+M.npcName = name("약초상 엘다", "Herbalist Elda")
+M.merchant = { { itemID = 3371, price = 4 }, { itemID = 3372, price = 40 }, { itemID = 3393, price = 9 * G, available = 1 } }
 M.merchantOpen = true
 M.fireEvent("MERCHANT_SHOW")
 M.fireEvent("MERCHANT_CLOSED")
+M.npcName, M.subZone, M.position, M.mapID = nil, nil, nil, 1429
 M.fireEvent("TRADE_SKILL_SHOW")
 M.advance(1)
 ns.Main:Show("craft")
@@ -375,6 +406,16 @@ save("craft")
 M.click(ns.Main.pages.craft.ui.which.chips[2])
 M.advance(1)
 save("craft-unlearned")
+-- the pointer rests on an unlearned recipe: who teaches it and where
+local function hoverRecipe(label, file)
+  local button = M.findButton(frame, label)
+  assert(button, "no row for " .. label)
+  M.enter(button)
+  save(file)
+  button:GetScript("OnLeave")(button)
+end
+hoverRecipe(name("방어의 비약", "Elixir of Defense"), "craft-where-trainer")
+hoverRecipe(name("지혜의 비약", "Elixir of Wisdom"), "craft-where-vendor")
 M.click(ns.Main.pages.craft.ui.which.chips[1])
 
 -- farming: an hour in two zones

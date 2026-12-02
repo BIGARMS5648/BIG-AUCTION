@@ -34,6 +34,10 @@ M.money = 500 * 10000
 M.locale = "koKR"
 M.faction = "Alliance"
 M.npcFaction = "Alliance"
+M.npcName = nil -- the NPC being talked to
+M.trainer = nil -- { kind = "Tradeskills", skill = "Blacksmithing", step, services = { { name, type, cost, rank } } }
+M.trainerFilters = { available = true, unavailable = true, used = false }
+M.position = nil -- { x, y } on the current map, 0..1
 M.shift = false
 M.cursor = { 0, 0 }
 M.errors = {}
@@ -484,12 +488,12 @@ end
 function methods:AddLine(text, r, g, b, wrap)
   assert(type(text) == "string", "AddLine: text expected")
   self.lines = self.lines or {}
-  self.lines[#self.lines + 1] = { text }
+  self.lines[#self.lines + 1] = { text, color = { r or 1, g or 0.82, b or 0 }, wrap = wrap and true or false }
 end
-function methods:AddDoubleLine(left, right, ...)
+function methods:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
   assert(type(left) == "string" and type(right) == "string", "AddDoubleLine: two texts expected")
   self.lines = self.lines or {}
-  self.lines[#self.lines + 1] = { left, right }
+  self.lines[#self.lines + 1] = { left, right, color = { lr or 1, lg or 0.82, lb or 0 }, rightColor = { rr or 1, rg or 0.82, rb or 0 } }
 end
 function methods:SetHyperlink(link) assert(type(link) == "string", "SetHyperlink: link expected") self.lines = { { link } } end
 function methods:SetItemByID(id) assert(type(id) == "number", "SetItemByID: item ID expected") self.lines = { { "item " .. id } } end
@@ -655,6 +659,11 @@ end
 function M.hover(widget)
   runScript(widget, "OnEnter")
   runScript(widget, "OnLeave")
+end
+
+-- the pointer comes to rest on a widget (and stays)
+function M.enter(widget)
+  runScript(widget, "OnEnter")
 end
 
 -- every widget below a frame, depth first
@@ -1527,7 +1536,12 @@ function M.install()
 
   -- documented globals for units
   global("UnitGUID", function(unit) return unit == "player" and "Player-1-0001" or nil end)
-  global("UnitName", function(unit) return unit == "player" and "Me" or nil end)
+  global("UnitName", function(unit)
+    if unit == "npc" then return M.npcName end
+    return unit == "player" and "Me" or nil
+  end)
+  global("GetZoneText", function() return M.maps[M.mapID] or "" end)
+  global("GetSubZoneText", function() return M.subZone or "" end)
   global("UnitFullName", function(unit) return unit == "player" and "Me" or nil, "Forever" end)
   global("Ambiguate", function(name) return (name:gsub("%-.*$", "")) end)
 
@@ -1536,6 +1550,36 @@ function M.install()
   -- the interface export): MailFrame.lua, MerchantFrame.lua, and
   -- hooksecurefunc everywhere.
   for name, fn in pairs(M.mailAPI) do G[name] = fn end
+  -- Blizzard_TrainerUI.lua (loaded by the Forever client for every trainer)
+  local function trainerList()
+    local list = {}
+    local filters = M.trainerFilters
+    for _, service in ipairs(M.trainer and M.trainer.services or {}) do
+      if filters[service.type or "available"] then list[#list + 1] = service end
+    end
+    return list
+  end
+  G.GetNumTrainerServices = function() return M.trainer and #trainerList() or 0 end
+  G.GetTrainerServiceInfo = function(index)
+    local service = trainerList()[index]
+    if not service then return nil end
+    return service.name, service.type or "available", 134400, service.level or 0, "", M.trainer.category or ""
+  end
+  G.GetTrainerServiceCost = function(index)
+    local service = trainerList()[index]
+    return service and service.cost or 0, true
+  end
+  G.GetTrainerServiceSkillReq = function(index)
+    local service = trainerList()[index]
+    if not service or not service.rank then return nil end
+    return M.trainer.skill, service.rank, true
+  end
+  G.GetTrainerServiceStepIndex = function() return M.trainer and M.trainer.step or nil end
+  G.GetTrainerServiceTypeFilter = function(kind)
+    assert(type(kind) == "string", "GetTrainerServiceTypeFilter: type expected")
+    return M.trainerFilters[kind] and true or false
+  end
+  G.IsTradeskillTrainer = function() return M.trainer ~= nil and M.trainer.kind == "Tradeskills" end
   G.GetMerchantNumItems = function() return #M.merchant end
   G.GetMerchantItemID = function(index) return M.merchant[index] and M.merchant[index].itemID end
   G.hooksecurefunc = function(target, name, hook)
@@ -1566,8 +1610,20 @@ function M.install()
     HasInboxMoney = function(index) return M.inbox[index] ~= nil and M.inbox[index].money > 0 end,
   })
 
+  G.C_Trainer = namespace("C_Trainer", {
+    GetTrainerType = function()
+      return G.Enum.TrainerType[M.trainer and M.trainer.kind or "General"]
+    end,
+  })
+
   G.C_Map = namespace("C_Map", {
     GetBestMapForUnit = function(unit) return unit == "player" and M.mapID or nil end,
+    GetPlayerMapPosition = function(mapID, unit)
+      assert(type(mapID) == "number" and unit == "player", "GetPlayerMapPosition: map and unit expected")
+      if not M.position then return nil end
+      local x, y = M.position[1], M.position[2]
+      return { x = x, y = y, GetXY = function() return x, y end }
+    end,
     GetMapInfo = function(mapID) return M.maps[mapID] and { mapID = mapID, name = M.maps[mapID] } or nil end,
   })
 
@@ -1619,7 +1675,7 @@ function M.install()
     GetRecipeInfo = function(recipeID)
       local recipe = M.profession and M.profession.recipes[recipeID]
       if not recipe then return nil end
-      return { recipeID = recipeID, name = "Recipe " .. recipeID, learned = recipe.learned ~= false }
+      return { recipeID = recipeID, name = recipe.name or ("Recipe " .. recipeID), learned = recipe.learned ~= false }
     end,
     GetRecipeSchematic = function(recipeID, isRecraft)
       assert(type(recipeID) == "number" and type(isRecraft) == "boolean", "GetRecipeSchematic: recipeID and isRecraft expected")

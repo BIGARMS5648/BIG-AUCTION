@@ -5,7 +5,7 @@ local L = ns.L
 local T = ns.Theme
 local c = T.c
 local W = ns.Widgets
-local Util, Craft = ns.Util, ns.Craft
+local Util, Craft, Teach = ns.Util, ns.Craft, ns.Teach
 
 local PAD = 18
 
@@ -84,10 +84,73 @@ local refreshSoon = Util.Debouncer(0.2, refresh)
 -- item data arrives in bursts: draw once it settles
 local refreshLater = Util.Debouncer(1, refresh)
 
+local MAX_PLACES = 3
+
+local function addPlaces(places, label, right)
+  for index, place in ipairs(places) do
+    if index > MAX_PLACES then
+      GameTooltip:AddLine(L.CRAFT_MORE_PLACES:format(#places - MAX_PLACES), c.mute[1], c.mute[2], c.mute[3])
+      break
+    end
+    GameTooltip:AddDoubleLine(label:format(place.npc), right(place), 1, 1, 1, 1, 1, 1)
+    local detail = Teach.PlaceText(place)
+    if place.skill and place.rank then detail = detail .. "  ·  " .. L.CRAFT_NEEDS_SKILL:format(place.skill, place.rank) end
+    GameTooltip:AddLine("   " .. detail, c.dim[1], c.dim[2], c.dim[3], true)
+  end
+end
+
+-- who teaches a recipe not learned yet, and where they stand
+local function addWhere(r)
+  local where = r.where or { trainers = {}, vendors = {} }
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(L.CRAFT_WHERE, c.gold[1], c.gold[2], c.gold[3])
+  local any = false
+  if #where.trainers > 0 then
+    any = true
+    addPlaces(where.trainers, L.CRAFT_TRAINER_NPC, function(place)
+      return place.cost and Util.Money(place.cost) or L.CRAFT_FREE
+    end)
+  end
+  if #where.vendors > 0 then
+    any = true
+    addPlaces(where.vendors, L.CRAFT_VENDOR_NPC, function(place)
+      local text
+      if place.price then text = Util.Money(place.price) end
+      if place.extended then text = (text and text .. " + " or "") .. L.CRAFT_OTHER_COST end
+      text = text or "-"
+      if place.limited then text = text .. " " .. T.Colorize("(" .. L.CRAFT_LIMITED .. ")", c.amber) end
+      return text
+    end)
+  end
+  if r.recipePrice then
+    any = true
+    local label = r.recipeListed and L.CRAFT_RECIPE_PRICE or L.CRAFT_RECIPE_PRICE_SEEN
+    GameTooltip:AddDoubleLine(label, Util.Money(r.recipePrice, true), 1, 1, 1, 1, 1, 1)
+    if r.payback then
+      GameTooltip:AddDoubleLine(L.CRAFT_PAYBACK_LABEL, L.CRAFT_PAYBACK:format(r.payback), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
+    end
+  end
+  if r.source then
+    any = true
+    GameTooltip:AddLine(r.source, c.dim[1], c.dim[2], c.dim[3], true)
+  end
+  -- a merchant already answers it; otherwise say the trainers are no use
+  if #where.trainers == 0 and #where.vendors == 0 and where.notAtTrainers then
+    GameTooltip:AddLine(L.CRAFT_NOT_AT_TRAINER, c.amber[1], c.amber[2], c.amber[3], true)
+  elseif not any then
+    GameTooltip:AddLine(L.CRAFT_WHERE_UNKNOWN, c.mute[1], c.mute[2], c.mute[3], true)
+  end
+end
+
 local function showRecipe(row, r)
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
   local name = itemName(r.output)
   GameTooltip:SetText(name, 1, 1, 1)
+  if not r.learned then
+    -- what the hover is for comes first: who teaches it and where
+    GameTooltip:AddLine(L.CRAFT_NOT_LEARNED, c.amber[1], c.amber[2], c.amber[3])
+    addWhere(r)
+  end
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine(L.CRAFT_REAGENTS, c.gold[1], c.gold[2], c.gold[3])
   for _, reagent in ipairs(r.reagents) do
@@ -102,21 +165,9 @@ local function showRecipe(row, r)
     end
     GameTooltip:AddDoubleLine(label, right, c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
   end
-  GameTooltip:AddLine(" ")
   if r.quantity ~= 1 then
-    GameTooltip:AddDoubleLine(L.CRAFT_MAKES, ("%g"):format(r.quantity), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
-  end
-  if not r.learned then
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(L.CRAFT_NOT_LEARNED, c.amber[1], c.amber[2], c.amber[3])
-    if r.recipePrice then
-      local label = r.recipeListed and L.CRAFT_RECIPE_PRICE or L.CRAFT_RECIPE_PRICE_SEEN
-      GameTooltip:AddDoubleLine(label, Util.Money(r.recipePrice, true), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
-      if r.payback then
-        GameTooltip:AddDoubleLine(L.CRAFT_PAYBACK_LABEL, L.CRAFT_PAYBACK:format(r.payback), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
-      end
-    end
-    if r.source then GameTooltip:AddLine(r.source, c.dim[1], c.dim[2], c.dim[3], true) end
+    GameTooltip:AddDoubleLine(L.CRAFT_MAKES, ("%g"):format(r.quantity), c.dim[1], c.dim[2], c.dim[3], 1, 1, 1)
   end
   GameTooltip:Show()
 end
@@ -162,6 +213,12 @@ function page.build(container)
         end
         if not r.learned then
           local extra = T.Colorize(L.CRAFT_UNLEARNED_TAG, c.amber)
+          local where = r.where
+          if where and #where.trainers > 0 then
+            extra = extra .. "  ·  " .. L.CRAFT_AT_TRAINER
+          elseif where and #where.vendors > 0 then
+            extra = extra .. "  ·  " .. L.CRAFT_AT_VENDOR
+          end
           if r.recipePrice then
             extra = extra .. "  ·  " .. L.CRAFT_RECIPE_SHORT:format(Util.MoneyPlain(r.recipePrice))
             if r.payback then extra = extra .. "  ·  " .. L.CRAFT_PAYBACK:format(r.payback) end
@@ -227,5 +284,6 @@ end
 ns.Main:RegisterPage(page)
 
 ns:Listen("CRAFT_UPDATED", refreshSoon)
+ns:Listen("TEACH_UPDATED", refreshSoon)
 ns:Listen("SCAN_DONE", refreshSoon)
 ns:Listen("ITEM_INFO", refreshLater)

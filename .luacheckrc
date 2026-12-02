@@ -28,4 +28,7 @@ read_globals = {
   "C_TradeSkillUI", "C_MerchantFrame", "C_Map", "C_Mail", "UnitFullName", "UnitName", "UnitGUID", "Ambiguate",
   "GetMerchantNumItems", "GetMerchantItemID", "hooksecurefunc", "MailFrame",
   "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "HasInboxItem", "TakeInboxItem", "TakeInboxMoney",
+  -- where recipes are taught: trainers and merchants
+  "C_Trainer", "GetNumTrainerServices", "GetTrainerServiceInfo", "GetTrainerServiceCost", "GetTrainerServiceSkillReq",
+  "GetTrainerServiceStepIndex", "GetTrainerServiceTypeFilter", "IsTradeskillTrainer", "GetZoneText", "GetSubZoneText",
 }

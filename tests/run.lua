@@ -1199,6 +1199,143 @@ test("unlearned recipes stay out when the setting is off or the game hides them"
   M.serverSendsUnlearned = true
 end)
 
+test("where an unlearned recipe is taught: trainers and merchants visited", function()
+  local Craft, Teach = ns.Craft, ns.Teach
+  M.addItem(6662, { name = "Elixir of Giant Growth", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(3824, { name = "Shadow Oil", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(3825, { name = "Mystery Tonic", quality = 1, classID = 0, sellPrice = 20 })
+  M.addItem(6068, { name = "Recipe: Shadow Oil", quality = 1, classID = 9, sellPrice = 400 })
+  -- no game source text on Forever
+  M.profession = {
+    name = "Alchemy",
+    recipes = {
+      [7001] = { name = "Elixir of Giant Growth", output = 6662, learned = false, reagents = { { 2589, 1 } } },
+      [7002] = { name = "Shadow Oil", output = 3824, learned = false, reagents = { { 2589, 2 } } },
+      [7003] = { name = "Mystery Tonic", output = 3825, learned = false, reagents = { { 2589, 3 } } },
+    },
+  }
+  M.fireEvent("TRADE_SKILL_SHOW")
+  M.advance(3)
+  local updates = 0
+  ns:Listen("TEACH_UPDATED", function() updates = updates + 1 end)
+  local function byName(list, name)
+    for _, r in ipairs(list) do
+      if r.name == name then return r end
+    end
+  end
+  local list = Craft:List("Alchemy", nil, "unlearned")
+  equal(#list, 3, "unlearned alchemy recipes")
+  local tonic = byName(list, "Mystery Tonic")
+  check(tonic and #tonic.where.trainers == 0 and not tonic.where.notAtTrainers, "nothing known before any visit")
+
+  -- the page says so on hover
+  ns.Main:Show("craft")
+  M.advance(1)
+  local tabs = ns.Main.pages.craft.ui
+  M.click(M.findButton(frame, "Alchemy"))
+  M.click(tabs.which.chips[2])
+  M.advance(1)
+  local function hoverLines(name)
+    local button = M.findButton(frame, name)
+    check(button, "row missing: " .. name)
+    M.hover(button)
+    local texts = {}
+    for _, line in ipairs(GameTooltip.lines or {}) do texts[#texts + 1] = table.concat(line, " | ") end
+    return table.concat(texts, "\n")
+  end
+  check(hoverLines("Mystery Tonic"):find(L.CRAFT_WHERE_UNKNOWN, 1, true), "the unknown hint is missing")
+
+  -- a class trainer teaches nothing worth noting
+  M.npcName = "Wu Shen"
+  M.trainer = { kind = "General", services = { { name = "Battle Shout", cost = 100 } } }
+  M.fireEvent("TRAINER_SHOW")
+  M.advance(1)
+  check(next(Teach.Data().trainers) == nil, "a class trainer was recorded")
+
+  -- the alchemy trainer: the rank-up step and known recipes are left out
+  M.npcName = "Kylanna"
+  M.subZone = "Trade District"
+  M.position = { 0.5512, 0.4321 }
+  M.trainer = {
+    kind = "Tradeskills", skill = "Alchemy", step = 1,
+    services = {
+      { name = "Journeyman Alchemy", cost = 5000, rank = 50 },
+      { name = "Elixir of Giant Growth", type = "unavailable", cost = 9000, rank = 90 },
+      { name = "Minor Healing Potion", type = "used", cost = 10 },
+    },
+  }
+  M.fireEvent("TRAINER_SHOW")
+  M.advance(1)
+  local trainers = Teach.Data().trainers
+  check(trainers["Journeyman Alchemy"] == nil, "the rank-up step was recorded as a recipe")
+  local places = trainers["Elixir of Giant Growth"]
+  local kylanna = places and places["Kylanna@Elwynn Forest - Trade District"]
+  check(kylanna, "the trainer's recipe was not recorded")
+  equal(kylanna.npc, "Kylanna", "trainer name")
+  equal(kylanna.cost, 9000, "training cost")
+  equal(kylanna.skill, "Alchemy", "required profession")
+  equal(kylanna.rank, 90, "required skill")
+  equal(kylanna.x, 55.1, "map x")
+  equal(kylanna.y, 43.2, "map y")
+  check(Teach.Data().visited.Alchemy, "the full trainer list was not noted")
+  equal(updates, 1, "updates after one trainer visit")
+  -- the trainer window updating again changes nothing
+  M.fireEvent("TRAINER_UPDATE")
+  M.advance(1)
+  equal(updates, 1, "a trainer update with nothing new redrew the page")
+
+  -- a trainer of the other faction teaches nobody here
+  M.npcName = "Gharash"
+  M.npcFaction = "Horde"
+  M.subZone = nil
+  M.position = nil
+  M.fireEvent("TRAINER_SHOW")
+  M.advance(1)
+  M.npcFaction = "Alliance"
+  M.trainer = nil
+
+  -- a merchant selling the recipe item
+  M.npcName = "Ulthir"
+  M.merchant = { { itemID = 6068, price = 4000, stack = 1, available = 2 }, { itemID = 2880, price = 100, stack = 1 } }
+  MerchantFrame:Show()
+  M.fireEvent("MERCHANT_SHOW")
+  M.fireEvent("MERCHANT_CLOSED")
+  MerchantFrame:Hide()
+  M.npcName = nil
+  local sellers = Teach.Data().vendors["Shadow Oil"]
+  local ulthir = sellers and sellers["Ulthir@Elwynn Forest"]
+  check(ulthir, "the recipe merchant was not recorded")
+  equal(ulthir.price, 4000, "recipe price at the merchant")
+  check(ulthir.limited, "limited stock")
+  equal(ns.db.recipeNames[6068], "Recipe: Shadow Oil", "the recipe item name was noted")
+
+  list = Craft:List("Alchemy", nil, "unlearned")
+  local growth, oil = byName(list, "Elixir of Giant Growth"), byName(list, "Shadow Oil")
+  tonic = byName(list, "Mystery Tonic")
+  equal(#growth.where.trainers, 1, "trainers teaching the elixir (the Horde one left out)")
+  equal(growth.where.trainers[1].npc, "Kylanna", "who teaches the elixir")
+  equal(#oil.where.vendors, 1, "merchants selling the oil recipe")
+  equal(oil.where.vendors[1].npc, "Ulthir", "who sells the oil recipe")
+  check(tonic.where.notAtTrainers, "a recipe the visited trainer lacks")
+
+  -- the tooltips tell
+  M.advance(2)
+  local text = hoverLines("Elixir of Giant Growth")
+  check(text:find(L.CRAFT_WHERE, 1, true), "where-to-learn header missing")
+  check(text:find(L.CRAFT_TRAINER_NPC:format("Kylanna"), 1, true), "trainer missing from the tooltip")
+  check(text:find("Elwynn Forest - Trade District (55.1, 43.2)", 1, true), "trainer place missing")
+  check(text:find(L.CRAFT_NEEDS_SKILL:format("Alchemy", 90), 1, true), "required skill missing")
+  check(not text:find("Gharash", 1, true), "the other faction's trainer is shown")
+  text = hoverLines("Shadow Oil")
+  check(text:find(L.CRAFT_VENDOR_NPC:format("Ulthir"), 1, true), "merchant missing from the tooltip")
+  check(text:find(L.CRAFT_LIMITED, 1, true), "limited stock missing")
+  text = hoverLines("Mystery Tonic")
+  check(text:find(L.CRAFT_NOT_AT_TRAINER, 1, true), "not-at-trainers hint missing")
+  check(M.findText(frame, L.CRAFT_AT_TRAINER), "trainer tag missing from the row")
+  check(M.findText(frame, L.CRAFT_AT_VENDOR), "merchant tag missing from the row")
+  M.click(tabs.which.chips[1])
+end)
+
 ----------------------------------------------------------------------------
 -- 9. farming
 

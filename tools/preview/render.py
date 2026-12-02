@@ -195,6 +195,62 @@ def draw_line(canvas, op):
     clipped(canvas, layer, op.get("clip"))
 
 
+def draw_runs(draw, left, top, text, face, base):
+    for run, color in segments(text, base):
+        draw.text((left, top), run, font=face, fill=color)
+        left += face.getlength(run)
+
+
+def draw_tooltip(canvas, tip):
+    """A game tooltip: a dark box with a title and left/right lines."""
+    pad, gap = 10 * SCALE, 24 * SCALE
+    title_face, face = font("semibold", 14), font("regular", 12)
+    title_h, line_h = 14 * SCALE * 1.45, 12 * SCALE * 1.4
+    plain = lambda text: SEGMENT.sub("", text or "")
+    width = title_face.getlength(tip["title"])
+    longest_wrap = 0
+    for line in tip["lines"]:
+        if line.get("right") is not None:
+            width = max(width, face.getlength(plain(line["left"])) + gap + face.getlength(plain(line["right"])))
+        elif line.get("wrap"):
+            longest_wrap = max(longest_wrap, face.getlength(plain(line["left"])))
+        else:
+            width = max(width, face.getlength(plain(line["left"])))
+    width = max(width, min(longest_wrap, 300 * SCALE), 200 * SCALE)
+    rows = []
+    for line in tip["lines"]:
+        if line.get("right") is None and line.get("wrap"):
+            for part in wrap_lines(plain(line["left"]), face, width):
+                rows.append({"left": part, "color": line["color"]})
+        else:
+            rows.append(line)
+    height = pad * 2 + title_h + sum(line_h * (0.6 if row["left"].strip() == "" else 1) for row in rows)
+    box_w = width + pad * 2
+    x, y = tip["x"] * SCALE, tip["y"] * SCALE
+    if y + height > canvas.height - 8 * SCALE:
+        y = tip["rowTop"] * SCALE - height - 4 * SCALE
+    x = min(x, canvas.width - box_w - 8 * SCALE)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    draw.rounded_rectangle((x + 3 * SCALE, y + 4 * SCALE, x + box_w + 3 * SCALE, y + height + 4 * SCALE),
+                           radius=5 * SCALE, fill=(0, 0, 0, 90))
+    draw.rounded_rectangle((x, y, x + box_w, y + height), radius=5 * SCALE,
+                           fill=(10, 12, 18, 246), outline=(74, 82, 102, 255), width=max(1, SCALE))
+    top = y + pad
+    draw_runs(draw, x + pad, top, tip["title"], title_face, (255, 255, 255, 255))
+    top += title_h
+    for row in rows:
+        if row["left"].strip() == "":
+            top += line_h * 0.6
+            continue
+        draw_runs(draw, x + pad, top, row["left"], face, rgba(list(row["color"]) + [1]))
+        if row.get("right") is not None:
+            right_color = rgba(list(row.get("rightColor") or [1, 1, 1]) + [1])
+            draw_runs(draw, x + pad + width - face.getlength(plain(row["right"])), top, row["right"], face, right_color)
+        top += line_h
+    canvas.alpha_composite(layer)
+
+
 def render(source, target):
     scene = json.loads(source.read_text(encoding="utf-8"))
     size = (round(scene["width"] * SCALE), round(scene["height"] * SCALE))
@@ -206,6 +262,8 @@ def render(source, target):
             draw_text(canvas, op)
         elif op["t"] == "line":
             draw_line(canvas, op)
+    if scene.get("tooltip"):
+        draw_tooltip(canvas, scene["tooltip"])
     canvas.convert("RGB").save(target, optimize=True)
     print("rendered", target)
 

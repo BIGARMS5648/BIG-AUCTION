@@ -4,7 +4,8 @@
 -- Recipes are read while a profession window is open and kept per character,
 -- so the numbers can be worked out any time with the latest prices:
 --
---   BigAuctionDB.craft[character] = { [profession] = { t, recipes = { [recipeID] = "out:min:max:r1*q1,r2*q2" } } }
+--   BigAuctionDB.craft[character] = { [profession] = { t, recipes = { [recipeID] = "out:min:max:r1*q1,r2*q2" },
+--                                       names = { [recipeID] = recipe name, for recipes not learned yet } } }
 --   BigAuctionDB.vendorBuy[itemID] = unit price a merchant sells it for (seen at merchants)
 local _, ns = ...
 
@@ -109,7 +110,7 @@ function Craft:Record()
   local profession = info and info.professionName
   if not profession or profession == "" then return nil end
 
-  local recipes, sources, count = {}, {}, 0
+  local recipes, sources, names, count = {}, {}, {}, 0
   for _, recipeID in ipairs(allRecipeIDs(profession)) do
     local recipe = ui.GetRecipeInfo(recipeID)
     if recipe then
@@ -131,7 +132,11 @@ function Craft:Record()
           local qmin = math.max(1, schematic.quantityMin or 1)
           local qmax = math.max(qmin, schematic.quantityMax or qmin)
           recipes[recipeID] = Craft.Encode(output, qmin, qmax, reagents, not recipe.learned)
-          if not recipe.learned then sources[recipeID] = sourceText(recipeID) end
+          if not recipe.learned then
+            sources[recipeID] = sourceText(recipeID)
+            -- trainers and recipe items go by the recipe's name
+            names[recipeID] = type(recipe.name) == "string" and recipe.name ~= "" and recipe.name or nil
+          end
           count = count + 1
         end
       end
@@ -146,11 +151,16 @@ function Craft:Record()
   -- before instead of replacing it
   local saved = mine[profession] or { recipes = {} }
   saved.sources = saved.sources or {}
+  saved.names = saved.names or {}
   local changed = mine[profession] == nil
   for recipeID, text in pairs(recipes) do
-    if saved.recipes[recipeID] ~= text or saved.sources[recipeID] ~= sources[recipeID] then changed = true end
+    if saved.recipes[recipeID] ~= text or saved.sources[recipeID] ~= sources[recipeID]
+      or saved.names[recipeID] ~= names[recipeID] then
+      changed = true
+    end
     saved.recipes[recipeID] = text
     saved.sources[recipeID] = sources[recipeID]
+    saved.names[recipeID] = names[recipeID]
   end
   saved.t = Util.Now()
   mine[profession] = saved
@@ -318,9 +328,12 @@ function Craft:List(profession, who, which)
       result.learned = recipe.learned
       if not recipe.learned then
         result.source = data.sources and data.sources[recipeID]
+        result.name = data.names and data.names[recipeID]
         recipeItems = recipeItems or Craft.RecipeItems()
-        local name = Util.ItemInfo(recipe.output)
-        local item = name and recipeItems[name]
+        local product = Util.ItemInfo(recipe.output)
+        result.productName = product
+        local item = (result.name and recipeItems[result.name]) or (product and recipeItems[product])
+        result.where = ns.Teach:Where({ result.name, product }, profession)
         if item then
           result.recipeItem, result.recipePrice, result.recipeListed = item.itemID, item.price, item.listed
           if result.profit and result.profit > 0 then
