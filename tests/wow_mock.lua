@@ -771,7 +771,21 @@ local PAGE = 50
 
 local AH = {}
 
-function AH.IsThrottledMessageSystemReady() return M.ahOpen and true or false end
+-- one message in flight: the client is not ready again before the server answered
+M.throttleBusy = false
+function AH.IsThrottledMessageSystemReady() return M.ahOpen and not M.throttleBusy end
+
+-- the client sent a message; `answer` runs when the server's answer arrives
+local function throttled(delay, answer)
+  M.throttleBusy = true
+  later(delay, function()
+    M.fireEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+    M.throttleBusy = false
+    M.fireEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+    M.fireEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    answer()
+  end)
+end
 
 function AH.MakeItemKey(itemID, itemLevel, itemSuffix, battlePetSpeciesID)
   assert(type(itemID) == "number", "MakeItemKey: itemID expected")
@@ -868,8 +882,7 @@ function AH.SendBrowseQuery(query)
   end
   browse.all = browseRows(query)
   browse.rows = {}
-  later(0.15, function()
-    M.fireEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+  throttled(0.15, function()
     for i = 1, math.min(PAGE, #browse.all) do browse.rows[i] = browse.all[i] end
     M.fireEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
   end)
@@ -877,7 +890,7 @@ end
 
 function AH.RequestMoreBrowseResults()
   requireOpen("RequestMoreBrowseResults")
-  later(0.1, function()
+  throttled(0.1, function()
     local added = {}
     local from = #browse.rows
     for i = from + 1, math.min(from + PAGE, #browse.all) do
@@ -953,15 +966,29 @@ function AH.SendSearchQuery(itemKey, sorts, separateOwnerItems, minLevel, maxLev
     M.dropQueries = M.dropQueries - 1
     return
   end
-  later(0.15, function()
-    M.fireEvent("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+  throttled(M.searchDelay or 0.15, function()
+    -- results that did not change raise no event
+    if M.silentResults then return end
     local item = M.items[itemKey.itemID]
     if item and item.commodity then
       M.fireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", itemKey.itemID)
     else
-      M.fireEvent("ITEM_SEARCH_RESULTS_UPDATED", itemKey, nil)
+      M.fireEvent("ITEM_SEARCH_RESULTS_UPDATED", M.serverKey(itemKey), nil)
     end
   end)
+end
+
+-- The key the server answers a search under: with M.levelKeys set, a key made
+-- without its item level comes back with the level of the listed auctions.
+function M.serverKey(itemKey)
+  if M.levelKeys and (itemKey.itemLevel or 0) == 0 then
+    for _, auction in ipairs(M.auctions) do
+      if auction.itemID == itemKey.itemID and (auction.suffix or 0) == (itemKey.itemSuffix or 0) then
+        return auctionKey(auction)
+      end
+    end
+  end
+  return itemKey
 end
 
 function AH.GetNumItemSearchResults(itemKey) return #itemRows(itemKey) end
@@ -1328,6 +1355,7 @@ function M.lootMoney(copper)
 end
 
 function M.openAuctionHouse()
+  M.throttleBusy = false
   M.ahOpen = true
   if AuctionHouseFrame then AuctionHouseFrame:Show() end
   M.fireEvent("AUCTION_HOUSE_SHOW")

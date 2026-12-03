@@ -473,6 +473,61 @@ test("queries the client swallows are sent again", function()
   check(Deals.byId["flip:2770"], "the copper deal was not found after the retries")
 end)
 
+test("searches are read as soon as the server answered", function()
+  check(AH.open and not AH:IsBusy(), "the auction house is not idle")
+  local started, took
+
+  -- the server answers under the key with the item level filled in
+  M.levelKeys = true
+  local blade
+  started = M.time
+  AH:Search(C_AuctionHouse.MakeItemKey(15210), function(result) blade, took = result, M.time - started end)
+  M.advance(8)
+  M.levelKeys = false
+  check(blade and #blade.rows > 0, "rows not read under the server's key")
+  check(took < 1, "waited for the timeout: " .. took)
+  equal(blade.itemKey.itemLevel, 30, "the server's key is kept for the next search")
+
+  -- results that did not change raise no event: read once the answer is in
+  M.silentResults = true
+  local stone
+  started = M.time
+  AH:Search(C_AuctionHouse.MakeItemKey(2838), function(result) stone, took = result, M.time - started end)
+  M.advance(8)
+  check(stone and #stone.rows > 0, "nothing read without the results event")
+  equal(stone.commodity, true, "Heavy Stone is a commodity")
+  check(took < 1, "waited for the timeout: " .. took)
+
+  -- nothing listed and no event: taken as empty well before the timeout
+  local none
+  started = M.time
+  AH:Search(C_AuctionHouse.MakeItemKey(424242), function(result) none, took = result, M.time - started end)
+  M.advance(8)
+  M.silentResults = false
+  check(none and #none.rows == 0, "an empty answer was not read")
+  check(took < 3, "waited for the timeout: " .. took)
+end)
+
+test("only the ten best deals are checked ahead, the first round reports its time", function()
+  local prefix = L.MSG_VERIFY_DONE:match("^[^%%]*")
+  local reports = 0
+  for _, text in ipairs(M.chat) do
+    if text:find(prefix, 1, true) then reports = reports + 1 end
+  end
+  equal(reports, 1, "reports of the automatic checks since the auction house opened")
+
+  local savedList, savedVerify = Deals.list, Buy.Verify
+  local list, picked = {}, {}
+  for i = 1, 15 do list[i] = { kind = "flip", profit = i * 100, itemID = 2770, key = 2770 } end
+  Deals.list = list
+  Buy.Verify = function(_, deal) picked[#picked + 1] = deal.profit end
+  local ok, err = pcall(Buy.VerifyTop, Buy)
+  Deals.list, Buy.Verify = savedList, savedVerify
+  check(ok, tostring(err))
+  equal(#picked, 10, "deals checked ahead")
+  equal(picked[1], 1500, "the most profitable one first")
+end)
+
 ----------------------------------------------------------------------------
 -- reselling
 

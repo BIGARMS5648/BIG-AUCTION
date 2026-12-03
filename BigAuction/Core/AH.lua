@@ -5,7 +5,6 @@
 -- one request in flight, resent when the client swallowed it, with a timeout.
 local _, ns = ...
 
-local Util = ns.Util
 local AH = { open = false }
 ns.AH = AH
 
@@ -28,6 +27,8 @@ end
 local RESEND_AFTER = 1.5 -- seconds without the client sending our query
 local SEARCH_TRIES = 4
 local SEARCH_TIMEOUT = 6 -- seconds for the results of one search
+local ANSWER_GRACE = 0.4 -- after the server answered: time for its results event
+local ANSWER_EMPTY = 1.5 -- more time when the client holds no results at all
 local BROWSE_STALL = 4 -- seconds without a browse answer before asking again
 local BROWSE_TRIES = 5
 local BROWSE_TIMEOUT = 150 -- seconds for a whole browse
@@ -36,6 +37,9 @@ local queue = {}
 local current
 local sentCount = 0
 local generation = 0
+local readyWaiters = {}
+
+AH.searches = 0 -- searches started this session (the verification report times them)
 
 ----------------------------------------------------------------------------
 -- session
@@ -80,25 +84,42 @@ local function finish(job, result, err)
   if current ~= job then return end
   current = nil
   generation = generation + 1
+  readyWaiters = {} -- the finished job's waiters have nothing left to send
   if job.callback then ns.SafeCall(job.callback, result, err) end
   ns:Fire("AH_QUEUE")
   startNext()
 end
 
--- run fn once the client accepts another message (while job is still current)
+-- run fn once the client accepts another message (while job is still current):
+-- at once when the client says it is ready, polling as a fallback
 local function whenReady(job, fn)
   local gen = generation
-  local function attempt()
-    if current ~= job or generation ~= gen then return end
-    if not AH.open then return end
-    if C_AuctionHouse.IsThrottledMessageSystemReady() then
-      fn()
-    else
-      C_Timer.After(0.1, attempt)
+  local done = false
+  local function try()
+    if done then return true end
+    if current ~= job or generation ~= gen or not AH.open then
+      done = true
+      return true
     end
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then return false end
+    done = true
+    fn()
+    return true
   end
-  attempt()
+  local function poll()
+    if not try() then C_Timer.After(0.1, poll) end
+  end
+  if not try() then
+    readyWaiters[#readyWaiters + 1] = try
+    C_Timer.After(0.1, poll)
+  end
 end
+
+ns:On("AUCTION_HOUSE_THROTTLED_SYSTEM_READY", function()
+  local waiters = readyWaiters
+  readyWaiters = {}
+  for i = 1, #waiters do waiters[i]() end
+end)
 
 local function enqueue(job, front)
   if not AH.open then
@@ -117,6 +138,7 @@ end
 function AH:CancelAll(reason)
   local pending = queue
   queue = {}
+  readyWaiters = {}
   local job = current
   current = nil
   generation = generation + 1
@@ -186,14 +208,26 @@ local function readCommodityRows(itemID)
   return rows
 end
 
-local function searchResult(job, commodity)
-  local itemID = job.itemKey.itemID
+-- itemKey: the key the results are held under (the server's, when it told us)
+local function searchResult(job, commodity, itemKey)
+  itemKey = itemKey or job.itemKey
+  local itemID = itemKey.itemID
   if commodity == nil then
     -- no event told us which kind it is: use whatever the client holds
     commodity = C_AuctionHouse.GetNumCommoditySearchResults(itemID) > 0
   end
-  local rows = commodity and readCommodityRows(itemID) or readItemRows(job.itemKey)
-  finish(job, { rows = rows, commodity = commodity, itemKey = job.itemKey, time = GetTime() })
+  local rows = commodity and readCommodityRows(itemID) or readItemRows(itemKey)
+  finish(job, { rows = rows, commodity = commodity, itemKey = itemKey, time = GetTime() })
+end
+
+-- Is this results event the answer to the search of job? A key made without
+-- its item level is answered under the key with the level filled in.
+local function answers(job, itemKey)
+  local want = job.itemKey
+  if not itemKey or itemKey.itemID ~= want.itemID then return false end
+  if (itemKey.itemSuffix or 0) ~= (want.itemSuffix or 0) then return false end
+  if (itemKey.battlePetSpeciesID or 0) ~= (want.battlePetSpeciesID or 0) then return false end
+  return (want.itemLevel or 0) == 0 or (itemKey.itemLevel or 0) == want.itemLevel
 end
 
 local function sendSearch(job)
@@ -201,6 +235,7 @@ local function sendSearch(job)
     sorts()
     job.tries = job.tries + 1
     local before = sentCount
+    job.sentBefore = before
     job.sentAt = GetTime()
     C_AuctionHouse.SendSearchQuery(job.itemKey, SORT_ITEM, job.separate and true or false)
     local gen = generation
@@ -215,6 +250,7 @@ end
 local function startSearch(job)
   job.tries = 0
   job.startedAt = GetTime()
+  AH.searches = AH.searches + 1
   sendSearch(job)
   local gen = generation
   -- unchanged results raise no event: after the timeout read what is there
@@ -226,8 +262,37 @@ end
 
 ns:On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
   local job = current
-  if job and job.kind == "search" and Util.SameItemKey(itemKey, job.itemKey) then searchResult(job, false) end
+  if job and job.kind == "search" and answers(job, itemKey) then searchResult(job, false, itemKey) end
   ns:Fire("AH_ITEM_RESULTS", itemKey)
+end)
+
+-- The server answered our search. Its results event normally comes with the
+-- answer; results that did not change raise none. Rather than wait for the
+-- timeout, read what the client holds a moment later.
+local function holdsResults(itemKey)
+  return C_AuctionHouse.GetNumCommoditySearchResults(itemKey.itemID) > 0
+    or C_AuctionHouse.GetNumItemSearchResults(itemKey) > 0
+end
+
+ns:On("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", function()
+  local job = current
+  -- only an answer that came after our query went out
+  if not (job and job.kind == "search" and job.sentBefore) or job.answered or sentCount <= job.sentBefore then return end
+  job.answered = true
+  local gen = generation
+  C_Timer.After(ANSWER_GRACE, function()
+    if current ~= job or generation ~= gen then return end
+    if holdsResults(job.itemKey) then
+      searchResult(job, nil)
+      return
+    end
+    -- nothing held: give a late results event a little longer before
+    -- taking it that nothing is listed
+    C_Timer.After(ANSWER_EMPTY, function()
+      if current ~= job or generation ~= gen then return end
+      searchResult(job, nil)
+    end)
+  end)
 end)
 
 ns:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)

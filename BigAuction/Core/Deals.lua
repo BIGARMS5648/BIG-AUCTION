@@ -403,7 +403,7 @@ function Deals:Rebuild()
       self.rebuildAgain = false
       self:Rebuild()
     elseif ns.Buy then
-      ns.Buy:VerifyTop(25)
+      ns.Buy:VerifyTop()
     end
   end, function()
     self.rebuilding = false

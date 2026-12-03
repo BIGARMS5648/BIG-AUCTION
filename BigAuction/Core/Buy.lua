@@ -16,6 +16,7 @@ local min = math.min
 local GetTime = GetTime
 
 local MAX_KEY_SEARCHES = 8 -- variants of one item tried before giving up
+local AUTO_VERIFY = 10 -- deals confirmed after a scan; the others when selected
 local ITEM_TIMEOUT = 8 -- seconds for the server to answer a bid
 local QUOTE_TIMEOUT = 25 -- seconds a commodity quote stays open
 
@@ -54,12 +55,12 @@ local function resolveKeys(deal, callback, tag, front)
   -- gear is listed under keys with its item level (and suffix): take them
   -- from the last quick scan, the matching names first
   local wanted = Util.NameFromLink(deal.link)
-  local function order(keys)
+  local function order(keys, any)
     local first, rest = {}, {}
     for i = 1, #keys do
       local key = keys[i]
       local isVariant = (key.itemSuffix or 0) ~= 0
-      if isVariant == variant then
+      if any or isVariant == variant then
         local info = wanted and C_AuctionHouse.GetItemKeyInfo(key)
         if info and info.itemName == wanted then
           first[#first + 1] = key
@@ -75,6 +76,9 @@ local function resolveKeys(deal, callback, tag, front)
   local list = Deals.keysByItem[itemID]
   if list then
     local keys = order(list)
+    -- the house keys this item some other way: its keys from the quick scan
+    -- still beat a slow search by name
+    if #keys == 0 then keys = order(list, true) end
     if #keys > 0 then
       callback(keys)
       return
@@ -162,7 +166,10 @@ function Buy:Verify(deal, callback, front)
   end, "verify", front)
 end
 
--- Confirm the most valuable unconfirmed deals after a scan.
+-- Confirm the most valuable unconfirmed deals after a scan. The auction house
+-- answers one search at a time, so only the top of the list is checked ahead;
+-- selecting any other deal checks it first.
+-- The first round after opening the auction house reports how long it took.
 function Buy:VerifyTop(limit)
   if not ns.settings.autoVerify or not AH.open then return end
   local settings = ns.settings
@@ -173,12 +180,30 @@ function Buy:VerifyTop(limit)
       pending[#pending + 1] = deal
     end
   end
+  if #pending == 0 then return end
   table.sort(pending, function(a, b) return a.profit > b.profit end)
-  for i = 1, min(#pending, limit) do self:Verify(pending[i]) end
+  local count = min(#pending, limit or AUTO_VERIFY)
+  local report = not self.reported
+  self.reported = true
+  local left, complete = count, true
+  local started, searches = GetTime(), AH.searches
+  local function done(_, err)
+    if err == "cancelled" or err == "closed" or err == "scan" then complete = false end
+    left = left - 1
+    if left > 0 or not report or not complete or not AH.open then return end
+    local seconds = GetTime() - started
+    local made = AH.searches - searches
+    ns:Print(L.MSG_VERIFY_DONE, count, seconds, made > 0 and seconds / made or 0)
+  end
+  for i = 1, count do self:Verify(pending[i], done) end
 end
 
 ns:Listen("SCAN_DONE", function(kind, ok)
-  if ok and kind == "quick" then Buy:VerifyTop(25) end
+  if ok and kind == "quick" then Buy:VerifyTop() end
+end)
+
+ns:Listen("AH_OPENED", function()
+  Buy.reported = false
 end)
 
 ----------------------------------------------------------------------------
